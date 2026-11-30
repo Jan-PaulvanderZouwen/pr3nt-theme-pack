@@ -1,4 +1,4 @@
-import { readFile, writeFile, unlink } from 'node:fs/promises';
+import { readFile, writeFile, unlink, mkdir, readdir } from 'node:fs/promises';
 import { validPackageId } from './packages.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,10 @@ const appRoot = path.resolve(__dirname, '..');
 const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
 const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const quotesFilePath = path.join(dataDir, 'quotes.json');
+// Vangnet: elke nieuwe aanvraag/order staat ook los in data/quote-inbox/. Overschrijft een ander onderdeel quotes.json
+// met een oudere lijst (bijv. een opslag in het beheer die tegelijk liep), dan zet readQuotes hem vanzelf terug.
+const inboxDir = path.join(dataDir, 'quote-inbox');
+const inboxKeepDays = 7;
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 export const archiveRetentionDays = Number(process.env.QUOTE_ARCHIVE_RETENTION_DAYS || 30);
 
@@ -126,6 +130,39 @@ async function deleteQuoteFiles(quote) {
   await Promise.all(quoteStoredFileNames(quote).map((fileName) => unlink(path.join(uploadDir, fileName)).catch(() => {})));
 }
 
+const inboxFile = (id) => path.join(inboxDir, `${String(id).replace(/[^a-zA-Z0-9_-]/g, '-')}.json`);
+
+export async function saveQuoteToInbox(quote) {
+  if (!quote?.id) return;
+  await mkdir(inboxDir, { recursive: true });
+  await writeFile(inboxFile(quote.id), JSON.stringify(quote));
+}
+
+/** Zet aanvragen terug die wel in de inbox staan maar uit quotes.json zijn verdwenen. Geeft true als er iets veranderde. */
+async function restoreFromInbox(quotes) {
+  let names = [];
+  try { names = (await readdir(inboxDir)).filter((name) => name.endsWith('.json')); } catch { return false; }
+  const byId = new Map(quotes.map((quote) => [quote.id, quote]));
+  const old = Date.now() - inboxKeepDays * 24 * 3600_000;
+  let restored = false;
+  for (const name of names) {
+    const file = path.join(inboxDir, name);
+    let quote;
+    try { quote = JSON.parse(await readFile(file, 'utf8')); } catch { continue; }
+    if (!quote?.id) continue;
+    if (byId.has(quote.id)) {
+      // Staat veilig in quotes.json en is al een week oud: de inbox hoeft hem niet meer te bewaren.
+      if (new Date(quote.createdAt || 0).getTime() < old) await unlink(file).catch(() => {});
+      continue;
+    }
+    quotes.unshift(quote);
+    byId.set(quote.id, quote);
+    restored = true;
+    console.warn(`[orders] ${quote.id} ontbrak in quotes.json en is teruggezet uit de inbox.`);
+  }
+  return restored;
+}
+
 async function purgeExpiredArchives(quotes) {
   const now = Date.now();
   const keep = [];
@@ -133,6 +170,7 @@ async function purgeExpiredArchives(quotes) {
   for (const quote of quotes) {
     if (quote.archivedAt && new Date(quote.deleteAfter || archiveDeleteDate(quote.archivedAt)).getTime() <= now) {
       await deleteQuoteFiles(quote);
+      await unlink(inboxFile(quote.id)).catch(() => {});
       changed = true;
     } else {
       keep.push(quote);
@@ -150,7 +188,8 @@ export async function readQuotes() {
     quotes = [];
   }
   const purged = await purgeExpiredArchives(quotes);
-  if (purged.changed) await writeQuotes(purged.quotes);
+  const restored = await restoreFromInbox(purged.quotes);
+  if (purged.changed || restored) await writeQuotes(purged.quotes);
   // Een geaccepteerde order blijft van zijn producent, ook als een ander onderdeel quotes.json met oude gegevens overschreef.
   applyClaims(purged.quotes, await readClaims());
   return purged.quotes;

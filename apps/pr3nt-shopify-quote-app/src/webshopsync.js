@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { get, post, put, raw, cmsReady, siteUrl } from './cms/client.js';
-import { readQuotes, writeQuotes } from './admin.js';
+import { readQuotes, writeQuotes, saveQuoteToInbox } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { mailFrom, transactionalMailOptions } from './mailutils.js';
 import { roundMoney } from './vat.js';
@@ -271,60 +271,77 @@ export async function syncWebshopOrders({ now = Date.now() } = {}) {
     const byOrderId = new Map(quotes.filter((quote) => quote.webshopOrderId).map((quote) => [quote.webshopOrderId, quote]));
     let quotesChanged = false;
 
+    const knownIds = new Set(quotes.map((quote) => quote.id));
     for (const listed of orders) {
       const id = str(listed.id);
       if (!id) continue;
       const entry = state.orders[id] || (state.orders[id] = { seenAt: nowIso });
-      if (entry.quoteId || entry.skipped) continue;
+      if (entry.skipped) continue;
+      if (entry.quoteId) {
+        if (knownIds.has(entry.quoteId)) { entry.confirmedAt ||= nowIso; continue; }
+        // Eerder als 'geïmporteerd' gemarkeerd, maar nooit in Orders aangekomen (een fout halverwege een ronde liet de
+        // markering staan zonder dat de order werd opgeslagen). Recente orders opnieuw ophalen; oudere laten we met rust,
+        // want die kunnen ook bewust gearchiveerd en opgeruimd zijn.
+        if (entry.confirmedAt || now - ms(listed.created_at) > 30 * 24 * HOUR) continue;
+        console.warn(`[webshop] ${id} stond als geïmporteerd maar ontbrak in Orders; opnieuw ophalen.`);
+        delete entry.quoteId;
+      }
       const existing = byOrderId.get(id);
-      if (existing) { entry.quoteId = existing.id; continue; }
+      if (existing) { entry.quoteId = existing.id; entry.confirmedAt ||= nowIso; continue; }
       const status = str(listed.status);
+      // Eén order die niet lukt (bestand niet op te halen, website even weg) mag de rest niet tegenhouden.
+      try {
 
-      if (listed.kind === 'filament') {
-        if (listed.paid_at) {
-          // Al afgehandeld vóór deze koppeling bestond: niet opnieuw in Orders zetten.
-          if (finished.test(status)) { entry.skipped = 'afgerond'; continue; }
-          const { order } = await get(`orders/${encodeURIComponent(id)}`);
-          const quote = quoteFromWebshopOrder(order, nowIso);
-          quotes.unshift(quote);
-          byOrderId.set(id, quote);
-          entry.quoteId = quote.id;
-          entry.paidAt = order.paid_at;
-          quotesChanged = true;
-          result.imported += 1;
-          post(`orders/${encodeURIComponent(id)}/note`, { note: `In Orders van app.pr3nt.nl gezet (${quote.id}).`, visible: false }).catch(() => {});
-          if (quote.email) sendCustomerMail(quote, 'Bedankt voor je bestelling', 'We hebben je bestelling en betaling ontvangen. We plannen je print nu in. In je klantportaal volg je de status, van printen tot verzending.', 'Volg je bestelling').catch((error) => console.warn('[webshop] portaalmail niet verstuurd:', error.message));
+        if (listed.kind === 'filament') {
+          if (listed.paid_at) {
+            // Al afgehandeld vóór deze koppeling bestond: niet opnieuw in Orders zetten.
+            if (finished.test(status)) { entry.skipped = 'afgerond'; continue; }
+            const { order } = await get(`orders/${encodeURIComponent(id)}`);
+            const quote = quoteFromWebshopOrder(order, nowIso);
+            await saveQuoteToInbox(quote);
+            quotes.unshift(quote);
+            byOrderId.set(id, quote);
+            entry.quoteId = quote.id;
+            entry.paidAt = order.paid_at;
+            quotesChanged = true;
+            result.imported += 1;
+            post(`orders/${encodeURIComponent(id)}/note`, { note: `In Orders van app.pr3nt.nl gezet (${quote.id}).`, visible: false }).catch(() => {});
+            if (quote.email) sendCustomerMail(quote, 'Bedankt voor je bestelling', 'We hebben je bestelling en betaling ontvangen. We plannen je print nu in. In je klantportaal volg je de status, van printen tot verzending.', 'Volg je bestelling').catch((error) => console.warn('[webshop] portaalmail niet verstuurd:', error.message));
+            continue;
+          }
+          // Niet betaald: herinneringen, alleen voor orders van na de start van deze koppeling.
+          if (cancelled.test(status) || entry.remindersStopped) continue;
+          const created = ms(listed.created_at);
+          if (!created || created < ms(state.startedAt) || now - created > reminderWindow) continue;
+          const sent = entry.reminders || [];
+          if (sent.length >= reminderAfter.length || now - created < reminderAfter[sent.length]) continue;
+          try {
+            const { order } = await get(`orders/${encodeURIComponent(id)}`);
+            if (order.paid_at) continue;
+            if (await sendReminder(order, sent.length)) {
+              entry.reminders = [...sent, nowIso];
+              result.reminders += 1;
+            }
+          } catch (error) {
+            console.warn(`[webshop] herinnering voor ${id} niet verstuurd:`, error.message);
+          }
           continue;
         }
-        // Niet betaald: herinneringen, alleen voor orders van na de start van deze koppeling.
-        if (cancelled.test(status) || entry.remindersStopped) continue;
-        const created = ms(listed.created_at);
-        if (!created || created < ms(state.startedAt) || now - created > reminderWindow) continue;
-        const sent = entry.reminders || [];
-        if (sent.length >= reminderAfter.length || now - created < reminderAfter[sent.length]) continue;
-        try {
-          const { order } = await get(`orders/${encodeURIComponent(id)}`);
-          if (order.paid_at) continue;
-          if (await sendReminder(order, sent.length)) {
-            entry.reminders = [...sent, nowIso];
-            result.reminders += 1;
-          }
-        } catch (error) {
-          console.warn(`[webshop] herinnering voor ${id} niet verstuurd:`, error.message);
-        }
-        continue;
-      }
 
-      // Reserve-aanvraag (print): als gewone aanvraag in Orders, tenzij al afgehandeld.
-      if (finished.test(status)) { entry.skipped = 'afgerond'; continue; }
-      const { order } = await get(`orders/${encodeURIComponent(id)}`);
-      const quote = await quoteFromReserveOrder(order, nowIso);
-      quotes.unshift(quote);
-      byOrderId.set(id, quote);
-      entry.quoteId = quote.id;
-      quotesChanged = true;
-      result.reserve += 1;
-      post(`orders/${encodeURIComponent(id)}/note`, { note: `Als offerte-aanvraag in Orders van app.pr3nt.nl gezet (${quote.id}).`, visible: false }).catch(() => {});
+        // Reserve-aanvraag (print): als gewone aanvraag in Orders, tenzij al afgehandeld.
+        if (finished.test(status)) { entry.skipped = 'afgerond'; continue; }
+        const { order } = await get(`orders/${encodeURIComponent(id)}`);
+        const quote = await quoteFromReserveOrder(order, nowIso);
+        await saveQuoteToInbox(quote);
+        quotes.unshift(quote);
+        byOrderId.set(id, quote);
+        entry.quoteId = quote.id;
+        quotesChanged = true;
+        result.reserve += 1;
+        post(`orders/${encodeURIComponent(id)}/note`, { note: `Als offerte-aanvraag in Orders van app.pr3nt.nl gezet (${quote.id}).`, visible: false }).catch(() => {});
+      } catch (error) {
+        console.warn(`[webshop] order ${id} niet in Orders gezet, volgende ronde opnieuw:`, error.message);
+      }
     }
 
     const options = unique([...(meta?.orderStatuses?.filament || [])]);
