@@ -58,7 +58,7 @@ function shipPage({ context, user, flash = '', warn = '' }) {
   const made = quotes.filter((quote) => quote.myParcelShipmentId && !quote.archivedAt && ['paid', 'print_queue', 'ready_to_ship'].includes(quote.status));
   const shipments = new Map();
   made.forEach((quote) => shipments.set(quote.myParcelShipmentId, [...(shipments.get(quote.myParcelShipmentId) || []), quote]));
-  const madeRows = [...shipments.values()].map((list) => `<li class="request">${dot(list[0].color)}<span><strong>${e(list[0].name || 'Klant')}${list.length > 1 ? ` · ${list.length} orders` : ''}</strong><small>${e(list.map((quote) => quote.id).join(', '))} · ${e(list[0].producer ? nameOf(list[0].producer, settings) : 'zelf')} · ${list[0].myParcelBarcode ? 'geprint' : 'nog niet geprint'} · ${e(ago(list[0].myParcelCreatedAt))}</small></span><a class="btn btn-quiet" href="/admin/quotes/${encodeURIComponent(list[0].id)}/label" target="_blank" rel="noopener">PDF</a></li>`).join('');
+  const madeRows = [...shipments.values()].map((list) => `<li class="request">${dot(list[0].color)}<span><strong>${e(list[0].name || 'Klant')}${list.length > 1 ? ` · ${list.length} orders` : ''}</strong><small>${e(list.map((quote) => quote.id).join(', '))} · ${e(list[0].producer ? nameOf(list[0].producer, settings) : 'zelf')} · ${list[0].myParcelBarcode ? 'geprint' : 'nog niet geprint'} · ${e(ago(list[0].myParcelCreatedAt))}</small></span><a class="btn btn-quiet" href="/admin/quotes/${encodeURIComponent(list[0].id)}/label">PDF</a></li>`).join('');
   const bulk = readyGroups.length > 1 ? `<form method="post" action="/admin/verzenden/alle"><button class="btn btn-dark" type="submit">${plural(readyGroups.length, 'label', 'labels')} maken voor alles wat klaar is</button></form>` : '';
   const text = readyRows
     ? `${plural(groups.filter((group) => group.ready.length).length, 'pakket wacht', 'pakketten wachten')} op een label. Orders naar hetzelfde adres gaan samen in één pakket, met één label.`
@@ -152,7 +152,7 @@ export function registerPayoutViewRoutes(app) {
   app.get('/admin/verzenden', admin, async (req, res) => {
     const context = await adminContext(req.internalUser);
     const made = Number(req.query.made || 0);
-    res.send(shipPage({ context, user: req.internalUser, flash: made ? `${plural(made, 'label', 'labels')} gemaakt. De producent krijgt een mail dat het klaarstaat.` : '', warn: String(req.query.error || '').slice(0, 300) }));
+    res.send(shipPage({ context, user: req.internalUser, flash: made ? `${plural(made, 'label', 'labels')} gemaakt. De producent krijgt het label als PDF per mail.` : '', warn: String(req.query.error || '').slice(0, 300) }));
   });
 
   app.post('/admin/verzenden/label', admin, async (req, res) => {
