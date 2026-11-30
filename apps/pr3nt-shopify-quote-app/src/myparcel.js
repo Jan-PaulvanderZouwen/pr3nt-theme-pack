@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { bundlePackage, myParcelOptions, packagesFromBody } from './packages.js';
+import { bundlePackage, myParcelOptions, packagesFromBody, carrierInfo } from './packages.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomUUID, createHmac, randomBytes, scryptSync } from 'node:crypto';
@@ -54,7 +54,7 @@ export async function readSettings() {
   const count = Math.max(1, Math.min(20, Number(saved.printerCount || process.env.PRINTER_COUNT || 2)));
   const existingPrinters = Array.isArray(saved.printers) ? saved.printers : [];
   const printers = Array.from({ length: count }, (_, index) => { const current = existingPrinters[index] || {}; return { id: clean(current.id || `printer-${index + 1}`, 80), name: clean(current.name || `Printer ${index + 1}`, 80) }; });
-  const users = Array.isArray(saved.users) ? saved.users.map((user) => ({ username: clean(user.username, 80), name: clean(user.name || user.username, 120), role: roleOf(user.role), company: clean(user.company || '', 120), email: clean(user.email || '', 160), inviteToken: clean(user.inviteToken || '', 80), inviteExpires: clean(user.inviteExpires || '', 40), source: clean(user.source || '', 40), iban: clean(user.iban || '', 40), accountName: clean(user.accountName || '', 120), notifyNew: user.notifyNew === 'off' ? 'off' : '', paused: user.paused === 'on' ? 'on' : '', materials: clean(user.materials || '', 200), phone: clean(user.phone || '', 40), passwordHash: clean(user.passwordHash || '', 300) })).filter((user) => user.username) : [];
+  const users = Array.isArray(saved.users) ? saved.users.map((user) => ({ username: clean(user.username, 80), name: clean(user.name || user.username, 120), role: roleOf(user.role), company: clean(user.company || '', 120), email: clean(user.email || '', 160), inviteToken: clean(user.inviteToken || '', 80), inviteExpires: clean(user.inviteExpires || '', 40), source: clean(user.source || '', 40), iban: clean(user.iban || '', 40), accountName: clean(user.accountName || '', 120), notifyNew: user.notifyNew === 'off' ? 'off' : '', paused: user.paused === 'on' ? 'on' : '', materials: clean(user.materials || '', 200), phone: clean(user.phone || '', 40), labelFormat: user.labelFormat === 'A4' ? 'A4' : '', passwordHash: clean(user.passwordHash || '', 300) })).filter((user) => user.username) : [];
   return { ...defaultSettings(), ...saved, printerCount: count, printers, users, calendarToken: saved.calendarToken || process.env.PRINT_CALENDAR_TOKEN || '' };
 }
 
@@ -80,7 +80,7 @@ async function writeSettingsFromBody(body = {}) {
     const password = String(passwords[index] || '');
     const hash = password ? passwordHash(password) : clean(existingHashes[index] || existing.passwordHash || '', 300);
     if (!hash && !existing.inviteToken) return null;
-    const keep = { email: existing.email || '', inviteToken: hash && password ? '' : existing.inviteToken || '', inviteExpires: hash && password ? '' : existing.inviteExpires || '', source: existing.source || '', iban: existing.iban || '', accountName: existing.accountName || '', notifyNew: existing.notifyNew || '', paused: existing.paused || '', materials: existing.materials || '', phone: existing.phone || '' };
+    const keep = { email: existing.email || '', inviteToken: hash && password ? '' : existing.inviteToken || '', inviteExpires: hash && password ? '' : existing.inviteExpires || '', source: existing.source || '', iban: existing.iban || '', accountName: existing.accountName || '', notifyNew: existing.notifyNew || '', paused: existing.paused || '', materials: existing.materials || '', phone: existing.phone || '', labelFormat: existing.labelFormat || '' };
     return { username: cleanUsername, name: clean(displayNames[index] || cleanUsername, 120), role: roleOf(roles[index]), company: clean(companies[index] ?? existing.company ?? '', 120), ...keep, passwordHash: hash };
   }).filter(Boolean);
   const next = { ...settings, printerCount: count, printers, calendarToken: token, users, ...packagesFromBody(body, settings) };
@@ -193,7 +193,8 @@ export function shipmentPayload(quote, bundle = [quote], settings = {}) {
   const size = bundlePackage(bundle, settings);
   const forced = Number(process.env.MYPARCEL_PACKAGE_TYPE || 0);
   const options = forced ? { package_type: forced } : myParcelOptions(size);
-  const carrier = Number(process.env.MYPARCEL_CARRIER_ID || 1) || 1;
+  // Vervoerder per pakketmaat (Instellingen > Verzendkosten), standaard DHL For You. MYPARCEL_CARRIER_ID in .env is alleen nog een noodknop.
+  const carrier = Number(process.env.MYPARCEL_CARRIER_ID || 0) || carrierInfo(size.carrier).id;
   const refs = bundle.map((item) => item.webshopOrderId || item.id);
   return { data: { shipments: [{ reference_identifier: clean(bundle.map((item) => item.id).join('+'), 50), recipient, carrier, options: { ...options, label_description: clean(`Pr3nt ${refs.join(' + ')}`, 45) }, physical_properties: { weight: size.weight } }] } };
 }
@@ -215,10 +216,26 @@ async function myParcelFetch(endpoint, options = {}) {
 }
 function firstShipmentId(result = {}) { const data = result.data || result; const ids = data.ids || data.shipment_ids || data.shipmentIds || data.shipments; if (Array.isArray(ids)) { const first = ids[0]; if (typeof first === 'number' || typeof first === 'string') return String(first); return String(first?.id || first?.shipment_id || first?.shipmentId || ''); } return String(data.id || data.shipment_id || data.shipmentId || ''); }
 
-function labelFormat() {
-  const format = String(process.env.MYPARCEL_LABEL_FORMAT || 'A6').toUpperCase() === 'A4' ? 'A4' : 'A6';
-  const positions = format === 'A4' ? `&positions=${encodeURIComponent(process.env.MYPARCEL_LABEL_POSITIONS || '1;2;3;4')}` : '';
-  return `?format=${format}${positions}`;
+// A6 = één label van 10 × 15 cm (labelprinter). A4 = gewoon printerpapier, labels vanaf linksboven.
+export function labelFormatOf(value = '') {
+  const raw = String(value || process.env.MYPARCEL_LABEL_FORMAT || 'A6').toUpperCase();
+  return raw === 'A4' ? 'A4' : 'A6';
+}
+function labelQuery(format, count = 1) {
+  const chosen = labelFormatOf(format);
+  const positions = chosen === 'A4' ? `&positions=${encodeURIComponent(count > 1 ? '1;2;3;4' : (process.env.MYPARCEL_LABEL_POSITIONS || '1').split(';')[0])}` : '';
+  return `?format=${chosen}${positions}`;
+}
+
+// Fout bij het label, met de HTTP-status en (bij vooruitbetalen) de betaallink van MyParcel.
+export class LabelError extends Error {
+  constructor(message, status = 0, body = '') {
+    super(message);
+    this.status = status;
+    let payUrl = '';
+    try { payUrl = findUrl(JSON.parse(body)); } catch { /* geen JSON */ }
+    this.payUrl = payUrl;
+  }
 }
 
 export async function shipmentBarcode(shipmentId) {
@@ -231,12 +248,25 @@ export async function shipmentBarcode(shipmentId) {
 }
 
 // Eén of meer labels als PDF, rechtstreeks van MyParcel. Het label opvragen meldt een concept-zending aan bij de vervoerder.
-export async function fetchLabelPdf(shipmentIds = []) {
+// MyParcel geeft bij een account met vooruitbetalen status 402 met betaalinstructies terug in plaats van de PDF.
+export async function fetchLabelPdf(shipmentIds = [], format = '') {
   const ids = [...new Set(shipmentIds.map((id) => String(id || '').replace(/\D/g, '')).filter(Boolean))];
-  if (!ids.length) throw new Error('Geen zending om te printen.');
-  const response = await myParcelRequest(`/shipment_labels/${ids.join(';')}${labelFormat()}`, { method: 'GET', headers: { Accept: 'application/pdf' } });
-  if (!response.ok) throw new Error(`MyParcel gaf geen label (${response.status}): ${(await response.text()).slice(0, 300)}`);
+  if (!ids.length) throw new LabelError('Geen zending om te printen.', 404);
+  const response = await myParcelRequest(`/shipment_labels/${ids.join(';')}${labelQuery(format, ids.length)}`, { method: 'GET', headers: { Accept: 'application/pdf' } });
+  const type = String(response.headers.get('content-type') || '');
+  if (!response.ok || !/pdf|octet-stream/i.test(type)) {
+    const text = await response.text();
+    const status = response.ok ? (/payment/i.test(text) ? 402 : 502) : response.status;
+    throw new LabelError(`MyParcel gaf geen label (${status}): ${text.slice(0, 300)}`, status, text);
+  }
   return Buffer.from(await response.arrayBuffer());
+}
+
+// Concept-zending weggooien (kost niets zolang hij niet bij de vervoerder is aangemeld). Fouten negeren we:
+// een al aangemelde zending kan MyParcel niet meer verwijderen, dan blijft hij gewoon staan.
+export async function deleteShipment(shipmentId) {
+  if (!shipmentId) return false;
+  try { const response = await myParcelRequest(`/shipments/${encodeURIComponent(shipmentId)}`, { method: 'DELETE' }); return response.ok; } catch { return false; }
 }
 
 // Zelfde adres? Dan kan het in één pakket met één label.
@@ -252,12 +282,13 @@ export async function createMyParcelShipmentForQuote(quote, bundle = [quote]) {
   const taken = bundle.find((item) => item.myParcelShipmentId);
   if (taken) return { skipped: true, reason: `Order ${taken.id} heeft al een zending.` };
   if (bundle.some((item) => addressKey(item) !== addressKey(quote))) return { skipped: true, reason: 'Deze orders gaan niet naar hetzelfde adres.' };
-  const result = await myParcelFetch('/shipments', { method: 'POST', headers: { 'Content-Type': 'application/vnd.shipment+json;charset=utf-8;version=1.1', Accept: 'application/json;charset=utf-8' }, body: JSON.stringify(shipmentPayload(quote, bundle, await readSettings())) });
+  const payload = shipmentPayload(quote, bundle, await readSettings());
+  const result = await myParcelFetch('/shipments', { method: 'POST', headers: { 'Content-Type': 'application/vnd.shipment+json;charset=utf-8;version=1.1', Accept: 'application/json;charset=utf-8' }, body: JSON.stringify(payload) });
   const shipmentId = firstShipmentId(result);
   if (!shipmentId) throw new Error(`MyParcel gaf geen zending-id terug: ${JSON.stringify(result).slice(0, 300)}`);
   // De zending staat nu als concept in MyParcel. Pas bij het eerste keer printen meldt MyParcel hem aan bij de vervoerder
   // en krijgt hij een barcode, zodat een geannuleerde order niets kost.
-  return { skipped: false, shipmentId, barcode: '' };
+  return { skipped: false, shipmentId, barcode: '', carrier: carrierInfo(payload.data.shipments[0].carrier).code };
 }
 
 // Zet het resultaat van een poging op de order (gedeeld door automatisch en de knop in het beheer).
@@ -273,6 +304,7 @@ export function applyShipmentResult(quote, outcome, now = new Date().toISOString
   quote.myParcelStatus = 'created';
   quote.myParcelShipmentId = outcome.shipmentId;
   quote.myParcelBarcode = outcome.barcode || '';
+  quote.myParcelCarrier = outcome.carrier || '';
   quote.myParcelCreatedAt = now;
   delete quote.myParcelError;
   delete quote.myParcelMessage;
@@ -285,11 +317,11 @@ export function applyShipmentResult(quote, outcome, now = new Date().toISOString
 export function fillTrackingFromMyParcel(quote = {}) {
   if (quote.status !== 'shipped' || String(quote.trackingCode || '').trim() || !quote.myParcelBarcode) return false;
   quote.trackingCode = quote.myParcelBarcode;
-  if (!quote.trackingCarrier) quote.trackingCarrier = 'postnl';
+  if (!quote.trackingCarrier) quote.trackingCarrier = quote.myParcelCarrier || 'postnl';
   return true;
 }
 
-const myParcelFields = ['myParcelStatus', 'myParcelError', 'myParcelMessage', 'myParcelTriedAt', 'myParcelAttempts', 'myParcelShipmentId', 'myParcelBarcode', 'myParcelCreatedAt', 'myParcelLabelUrl'];
+const myParcelFields = ['myParcelCarrier', 'myParcelStatus', 'myParcelError', 'myParcelMessage', 'myParcelTriedAt', 'myParcelAttempts', 'myParcelShipmentId', 'myParcelBarcode', 'myParcelCreatedAt', 'myParcelLabelUrl'];
 let autoRunning = false;
 let lastKeyWarning = '';
 // Standaard maakt de app géén zendingen meer vanzelf: jij maakt labels zelf (en gebundeld) via Verzenden.
@@ -388,7 +420,7 @@ function icsDate(value = '') { const date = new Date(value); if (Number.isNaN(da
 function icsEscape(value = '') { return String(value).replace(/\\/g, '\\\\').replace(/,/g, '\\,').replace(/;/g, '\\;').replace(/\n/g, '\\n'); }
 function calendarIcs(quotes, settings) { const events = eligibleOrders(quotes).filter((q) => q.scheduledStartAt && q.scheduledEndAt).map((quote) => { const printer = settings.printers.find((p) => p.id === quote.assignedPrinter || p.name === quote.assignedPrinter); const title = `Pr3nt print: ${quote.name || quote.id}`; const description = [`Order: ${quote.id}`, `Printer: ${printer?.name || quote.assignedPrinter || '-'}`, `Printuren: ${fmt(quote.estimatedPrintHours || estimatedPrintHours(quote))}`, `Materiaal: ${quote.material || '-'}`, `Kleur: ${quote.color || '-'}`].join('\n'); return ['BEGIN:VEVENT', `UID:${icsEscape(quote.id)}@pr3nt.nl`, `DTSTAMP:${icsDate(new Date().toISOString())}`, `DTSTART:${icsDate(quote.scheduledStartAt)}`, `DTEND:${icsDate(quote.scheduledEndAt)}`, `SUMMARY:${icsEscape(title)}`, `DESCRIPTION:${icsEscape(description)}`, 'END:VEVENT'].join('\r\n'); }).join('\r\n'); return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Pr3nt//Printerplanning//NL', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Pr3nt printerplanning', events, 'END:VCALENDAR'].filter(Boolean).join('\r\n'); }
 
-// Begrijpelijke uitleg als MyParcel het label weigert, in plaats van een lap JSON.
+// Zoekt de betaallink in het antwoord van MyParcel (bij vooruitbetalen).
 function findUrl(value) {
   if (!value || typeof value !== 'object') return '';
   for (const [key, item] of Object.entries(value)) {
@@ -398,16 +430,6 @@ function findUrl(value) {
   }
   return '';
 }
-export function labelErrorHtml(message = '') {
-  const status = (String(message).match(/\((\d{3})\)/) || [])[1] || '';
-  let payUrl = '';
-  try { payUrl = findUrl(JSON.parse(String(message).slice(String(message).indexOf('{')))); } catch { /* geen JSON */ }
-  const box = (title, text, extra = '') => `<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)}</title></head><body style="margin:0;background:#F7F4EF;font-family:Inter,Arial,sans-serif;color:#101820"><main style="max-width:560px;margin:48px auto;padding:0 16px"><div style="background:#fff;border:1px solid #e9e4dc;border-radius:20px;padding:28px"><p style="margin:0 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#C2410C">Label niet gelukt</p><h1 style="margin:0 0 12px;font-size:23px">${e(title)}</h1><p style="line-height:1.6;margin:0">${text}</p>${extra}<p style="margin:20px 0 0"><a href="javascript:history.back()" style="color:#101820">← Terug</a></p></div></main></body></html>`;
-  if (status === '402') return box('MyParcel wil eerst betaald worden', 'Je MyParcel-account staat op <strong>vooruitbetalen</strong>: voor elk label maakt MyParcel een losse factuur, en het label komt pas vrij als die betaald is. Betaal de openstaande factuur in MyParcel, of zet in je MyParcel-account <strong>automatische incasso</strong> aan. Dan komen labels direct vrij en krijg je één verzamelfactuur.', payUrl ? `<p style="margin:20px 0 0"><a href="${e(payUrl)}" target="_blank" rel="noopener" style="display:inline-block;background:#101820;color:#fff;text-decoration:none;padding:12px 18px;border-radius:12px;font-weight:600">Factuur betalen bij MyParcel</a></p>` : '');
-  if (status === '401' || status === '403' || /fout 40[13]/.test(message)) return box('MyParcel weigert de API-sleutel', 'Controleer <code>MYPARCEL_API_KEY</code> in <code>.env</code> (zonder spaties of aanhalingstekens) en herstart de app.');
-  return box('MyParcel gaf geen label', `Probeer het zo nog eens. Melding van MyParcel: <code style="font-size:12px">${e(String(message).slice(0, 300))}</code>`);
-}
-
 export function registerMyParcelRoutes(app) {
   app.use('/api/mollie/webhook', (req, res, next) => { res.on('finish', () => { createMissingMyParcelLabels().catch((error) => console.warn('MyParcel automatische labels mislukt:', error.message)); }); next(); });
   app.get('/admin/login', (_req, res) => res.send(loginHtml()));
@@ -442,41 +464,6 @@ export function registerMyParcelRoutes(app) {
     if (outcome.shipmentId) import('./producermail.js').then(({ notifyLabelsReady }) => notifyLabelsReady([quote])).catch((error) => console.warn('[producent-mail] labelmail niet verstuurd:', error.message));
     res.redirect(`/admin/quotes/${encodeURIComponent(quote.id)}?saved=1`);
   });
-  // Label printen: altijd vers als PDF van MyParcel, zodat er nooit een verlopen link in het beheer staat.
-  const sendLabels = async (res, quotes) => {
-    const ids = quotes.map((quote) => quote.myParcelShipmentId).filter(Boolean);
-    if (!ids.length) return res.status(404).send('Er is nog geen MyParcel-zending voor deze order.');
-    try {
-      const pdf = await fetchLabelPdf(ids);
-      // Na het printen heeft de zending een barcode: bewaar die, dan wordt hij bij Verzonden de track & trace.
-      const missing = quotes.filter((quote) => quote.myParcelShipmentId && !quote.myParcelBarcode);
-      if (missing.length) {
-        const found = new Map();
-        const byShipment = new Map();
-        for (const quote of missing) { if (!byShipment.has(quote.myParcelShipmentId)) byShipment.set(quote.myParcelShipmentId, await shipmentBarcode(quote.myParcelShipmentId)); const barcode = byShipment.get(quote.myParcelShipmentId); if (barcode) found.set(quote.id, barcode); }
-        if (found.size) { const latest = await readQuotes(); latest.forEach((quote) => { if (found.has(quote.id)) { quote.myParcelBarcode = found.get(quote.id); quote.myParcelPrintedAt = new Date().toISOString(); } }); await writeQuotes(latest); }
-      }
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${quotes.length === 1 ? `label-${quotes[0].id}` : 'labels-pr3nt'}.pdf"`);
-      res.setHeader('Cache-Control', 'no-store');
-      return res.send(pdf);
-    } catch (error) {
-      console.warn('[myparcel] label ophalen mislukt:', error.message.slice(0, 200));
-      return res.status(502).send(labelErrorHtml(error.message));
-    }
-  };
-  // Producenten mogen alleen labels van hun eigen orders printen.
-  const requireTeam = (req, res, next) => { const user = sessionUser(req); if (!isTeam(user)) return res.status(401).send(loginHtml()); req.internalUser = user; return next(); };
-  const mayPrint = (user, quote) => isWorker(user) || (isProducer(user) && quote.producer === user.username);
-  app.get('/admin/quotes/:id/label', requireTeam, async (req, res) => {
-    const quote = (await readQuotes()).find((item) => item.id === req.params.id);
-    if (!quote || !mayPrint(req.internalUser, quote)) return res.status(404).send('Order niet gevonden');
-    return sendLabels(res, [quote]);
-  });
-  app.get('/admin/labels', requireTeam, async (req, res) => {
-    const wanted = new Set(String(req.query.ids || '').split(',').map((id) => id.trim()).filter(Boolean));
-    const quotes = (await readQuotes()).filter((quote) => wanted.has(quote.id) && quote.myParcelShipmentId && mayPrint(req.internalUser, quote));
-    return sendLabels(res, quotes);
-  });
+  // Labels printen, downloaden en mailen staat in labels.js.
   startMyParcelAuto();
 }

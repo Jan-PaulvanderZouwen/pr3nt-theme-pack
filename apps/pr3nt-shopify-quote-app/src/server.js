@@ -34,6 +34,7 @@ import { registerProducerViewRoutes } from './producerview.js';
 import { registerPayoutViewRoutes } from './payoutview.js';
 import { startProducerMail } from './producermail.js';
 import { registerPackageRoutes } from './packageroutes.js';
+import { registerLabelRoutes } from './labels.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -368,6 +369,7 @@ if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'cla
 }
 
 registerPackageRoutes(app);
+registerLabelRoutes(app);
 registerQuoteContextRoutes(app);
 registerShippingContextRoutes(app);
 registerFilamentRoutes(app);

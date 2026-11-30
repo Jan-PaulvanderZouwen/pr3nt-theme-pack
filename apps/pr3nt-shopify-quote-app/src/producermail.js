@@ -108,6 +108,12 @@ export async function notifyLabelsReady(quotes = []) {
   for (const [username, list] of byProducer) {
     const account = await producerAccount(username);
     if (!account) continue;
+    // Liefst meteen het label zelf als PDF in de bijlage, in het formaat dat de producent gekozen heeft.
+    const shipmentGroups = [...new Set(list.map((quote) => quote.myParcelShipmentId))].map((id) => list.filter((quote) => quote.myParcelShipmentId === id));
+    const { mailLabelToProducer } = await import('./labels.js');
+    const results = [];
+    for (const group of shipmentGroups) results.push(await mailLabelToProducer(username, group));
+    if (results.every(Boolean)) { sent += 1; continue; }
     const shipments = new Set(list.map((quote) => quote.myParcelShipmentId));
     const html = producerMailHtml({
       title: shipments.size === 1 ? 'Je verzendlabel staat klaar' : `${shipments.size} verzendlabels staan klaar`,

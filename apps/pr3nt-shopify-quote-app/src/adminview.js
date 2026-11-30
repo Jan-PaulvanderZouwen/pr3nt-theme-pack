@@ -171,7 +171,8 @@ function packagePicker(quote, settings) {
   const option = (id, name, hint, side, data = '') => `<label title="${e(hint)}"><input type="radio" name="packageSize" form="quote-form" value="${id}" ${current === id ? 'checked' : ''}${data}><span><strong>${e(name)}</strong><small>${side}</small></span></label>`;
   const choices = options.map((size) => { const line = shippingLineFor(size); return option(size.id, size.name, size.hint, `${incl(size.price)} incl. btw`, ` data-line-label="${e(line.label)}" data-line-desc="${e(line.description)}" data-line-unit="${e(line.unit)}"`); }).join('') + option(pickupOption.id, pickupOption.name, pickupOption.hint, 'gratis');
   const note = paid ? 'Betaald: een andere maat verandert alleen het label, niet wat de klant betaalde.' : 'De verzendregel past zich aan. Prijzen wijzig je bij <a href="/admin/work/options#verzendkosten">Instellingen</a>.';
-  return `<div class="pkg" data-packages${paid ? ' data-paid' : ''}><div class="pkg-head"><strong>Verzending</strong><span class="muted small">${note}</span></div><div class="choice pkg-choice">${choices}</div><input type="hidden" name="packageSizeWas" form="quote-form" value="${e(current)}"></div>`;
+  const fresh = !paid && !quoteLines(quote).length && current !== 'pickup';
+  return `<div class="pkg" data-packages${paid ? ' data-paid' : ''}${fresh ? ' data-fresh' : ''}><div class="pkg-head"><strong>Verzending</strong><span class="muted small">${note}</span></div><div class="choice pkg-choice">${choices}</div><input type="hidden" name="packageSizeWas" form="quote-form" value="${e(current)}"></div>`;
 }
 
 function quoteEditor(quote, settings = {}) {
@@ -255,7 +256,7 @@ function shippingPanel(quote) {
   let label = '';
   if (quote.myParcelShipmentId) {
     const barcode = quote.myParcelBarcode ? ` · barcode <span class="mono">${e(quote.myParcelBarcode)}</span>` : '';
-    label = `<div class="btn-row"><a class="btn btn-dark" href="${labelHref}" target="_blank" rel="noopener">Label printen</a></div><p class="muted small">MyParcel-zending ${e(quote.myParcelShipmentId)}${barcode}</p>`;
+    label = `<div class="btn-row"><a class="btn btn-dark" href="${labelHref}">Label printen</a></div><p class="muted small">MyParcel-zending ${e(quote.myParcelShipmentId)}${barcode}</p>`;
   } else if (isPaid(quote)) {
     const check = canCreateShipment(quote);
     const problem = quote.myParcelStatus === 'error' ? `<p class="callout warn"><strong>MyParcel gaf een fout</strong>${e(String(quote.myParcelError || '').slice(0, 220))}</p>` : '';
@@ -307,7 +308,7 @@ function nextStep(quote, settings) {
     return step(`In productie bij ${e(who)}`, `${quote.producerAcceptedAt ? `Geaccepteerd ${e(ago(quote.producerAcceptedAt))}. ` : ''}${e(name)} ziet in het portaal dat de print in productie is.`, quote.producer === selfName() ? `<form method="post" action="/admin/work/orders/${encodeURIComponent(quote.id)}/status"><button class="btn btn-primary" type="submit" name="status" value="ready_to_ship">Print is klaar ✓</button></form>` : '');
   }
   if (quote.status === 'ready_to_ship' && !quote.myParcelShipmentId && !String(quote.trackingCode || '').trim() && quote.producer && quote.producer !== selfName() && chargedShipping(quote) && !isPickup(quote)) return step('Label maken', `De print is klaar. Maak het verzendlabel; ${e(producerLabel(quote, settings))} krijgt dan een mail om het te printen en het pakket weg te brengen.`, '<a class="btn btn-dark" href="/admin/verzenden">Naar Verzenden</a>');
-  if (quote.status === 'ready_to_ship') return step('Klaar om te versturen', quote.myParcelShipmentId ? `Print het label, plak het op het pakket en zet de order op Verzonden. ${e(name)} krijgt dan vanzelf een mail met de track & trace.` : `Vul de track & trace in en sla op. ${e(name)} krijgt dan vanzelf een mail.`, `${quote.myParcelShipmentId ? `<a class="btn" href="/admin/quotes/${encodeURIComponent(quote.id)}/label" target="_blank" rel="noopener">Label printen</a>` : ''}<a class="btn btn-dark" href="#verzending">Naar verzending</a>`);
+  if (quote.status === 'ready_to_ship') return step('Klaar om te versturen', quote.myParcelShipmentId ? `Print het label, plak het op het pakket en zet de order op Verzonden. ${e(name)} krijgt dan vanzelf een mail met de track & trace.` : `Vul de track & trace in en sla op. ${e(name)} krijgt dan vanzelf een mail.`, `${quote.myParcelShipmentId ? `<a class="btn" href="/admin/quotes/${encodeURIComponent(quote.id)}/label">Label printen</a>` : ''}<a class="btn btn-dark" href="#verzending">Naar verzending</a>`);
   if (quote.status === 'shipped') return step(`Onderweg met ${e(carrierName(quote))}`, link ? 'Het pakket is verstuurd. Je kunt het zelf ook volgen.' : 'Het pakket is verstuurd.', link ? `<a class="btn" href="${e(link)}" target="_blank" rel="noopener">Volg pakket ↗</a>` : '');
   if (quote.status === 'delivered') {
     const review = quote.review ? ` ${e(name)} gaf een ${e(quote.review.rating)}/5${quote.review.review ? `: “${e(String(quote.review.review).slice(0, 140))}”` : '.'}` : '';
