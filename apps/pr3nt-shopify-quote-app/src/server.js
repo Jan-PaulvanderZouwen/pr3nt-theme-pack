@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registerAdminRoutes } from './admin.js';
+import { registerAdminRoutes, saveQuoteToInbox } from './admin.js';
 import { registerSiteContentRoutes } from './sitecontent.js';
 import { registerPortalRoutes } from './portal.js';
 import { registerSelfServiceRoutes } from './selfservice.js';
@@ -425,14 +425,18 @@ app.post('/api/quote', upload.any(), async (req, res) => {
     if (!quote.shipping.name) quote.shipping.name = quote.name;
     if (!quote.billing.name) quote.billing.name = quote.name;
 
-    const customer = await findOrCreateCustomer(quote);
+    // Eerst veilig wegzetten: wat er hierna ook misgaat (Shopify, mail), de aanvraag komt in Orders.
+    await saveQuoteToInbox(quote);
+    // Shopify is bijzaak: lukt de klantkoppeling niet, dan gaat de aanvraag gewoon door.
+    const customer = await findOrCreateCustomer(quote).catch((error) => { console.warn('[offerte] Shopify-klant niet gekoppeld:', error.message); return null; });
     if (customer) quote.customerId = customer.id;
     else { quote.customerId = ''; quote.customerNote = config.customersEnabled ? 'Klant kon niet automatisch worden gekoppeld.' : 'Klant wordt handmatig aangemaakt in Shopify.'; }
     if (config.metaobjectsEnabled) {
       try { const metaobject = await createQuoteMetaobject(quote); quote.metaobjectId = metaobject?.id || ''; } catch (error) { quote.metaobjectError = error.message; console.warn(error.message); }
     } else quote.metaobjectId = '';
     await saveQuoteLocally(quote);
-    await sendEmails(quote);
+    // De aanvraag staat er al; een mislukte mail mag de klant geen foutmelding geven (dan stuurt hij hem nog eens).
+    await sendEmails(quote).catch((error) => console.error(`[offerte] mail voor ${quote.id} niet verstuurd:`, error.message));
     // Vinkje "tips en aanbiedingen" in het offerteformulier: op de mailinglijst van pr3nt.nl
     if (clean(req.body.nieuwsbrief, 5) === '1') cmsPost('mailing/subscribers', { email: quote.email, name: quote.name, source: 'offerte' }).catch((error) => console.warn('[nieuwsbrief]', error.message));
     res.json({ ok: true, quoteId, redirect: config.successUrl, portalUrl: `${config.baseUrl}/portal/${quote.portalToken}` });
