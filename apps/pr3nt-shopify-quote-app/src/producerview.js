@@ -4,7 +4,7 @@ import { e } from './ui/layout.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, greeting, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
-import { inProduction, phaseOf, offeredTo, producerFee, accountOf } from './producers.js';
+import { inProduction, phaseOf, offeredTo, producerFee, accountOf, assignedBeforePayment } from './producers.js';
 import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament, filamentPricePerKg } from './payouts.js';
 
 const money = (value) => { const number = Number(String(value ?? '0').replace(',', '.')); return Number.isFinite(number) ? number : 0; };
@@ -45,14 +45,15 @@ function miniRow(quote, right, action = '') {
 function overviewPage({ context, account, balance, user }) {
   const { quotes, settings } = context;
   const fresh = quotes.filter((quote) => inProduction(quote) && phaseOf(quote) === 'new' && offeredTo(user, quote, settings));
-  const making = balance.making;
+  // Bij jou: alles wat je maakt, plus orders die Pr3nt je al gaf terwijl de klant nog moet betalen.
+  const making = [...balance.making, ...quotes.filter((quote) => quote.producer === user.username && assignedBeforePayment(quote))];
   const toReceive = balance.total + balance.waitingTotal;
   const kpis = `<section class="kpis kpis-3">${[
     kpi('Te ontvangen', e(euro(toReceive)), balance.waiting.length ? `${e(euro(balance.waitingTotal))} wordt nu overgemaakt` : balance.orders.length ? `${plural(balance.orders.length, 'verzonden order', 'verzonden orders')}` : 'Verdiend zodra een order verzonden is', 0),
     kpi('Bij jou in productie', String(making.length), making.length ? `Goed voor ${e(euro(balance.coming))}` : 'Even niks', 1),
     kpi('Nieuwe orders', String(fresh.length), fresh.length ? 'Wie het eerst accepteert, krijgt hem' : account.paused === 'on' ? 'Je staat op pauze' : 'Je krijgt een mail bij een nieuwe', 2),
   ].join('')}</section>`;
-  const stepText = (quote) => (quote.status === 'ready_to_ship' ? (quote.myParcelShipmentId ? '<strong>Label klaar</strong><small>Printen en wegbrengen</small>' : '<strong>Wacht op label</strong><small>Pr3nt maakt het label</small>') : `<strong>Printen</strong><small>${e(hoursText(printHours(quote)))} · ${e(ago(quote.producerAcceptedAt))} geaccepteerd</small>`);
+  const stepText = (quote) => (assignedBeforePayment(quote) ? '<strong>Wacht op betaling</strong><small>Nog niet beginnen</small>' : quote.status === 'ready_to_ship' ? (quote.myParcelShipmentId ? '<strong>Label klaar</strong><small>Printen en wegbrengen</small>' : '<strong>Wacht op label</strong><small>Pr3nt maakt het label</small>') : `<strong>Printen</strong><small>${e(hoursText(printHours(quote)))} · ${e(ago(quote.producerAcceptedAt))} geaccepteerd</small>`);
   const mine = making.length
     ? making.map((quote) => miniRow(quote, stepText(quote), `<a class="btn" href="${orderHref(quote)}">Open</a>`)).join('')
     : `<div class="panel">${emptyState('Niks in productie', fresh.length ? 'Kijk hiernaast: er wachten nieuwe orders.' : 'Zodra je een order accepteert, staat hij hier.')}</div>`;

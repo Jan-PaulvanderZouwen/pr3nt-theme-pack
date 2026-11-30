@@ -8,15 +8,28 @@ function money(value) {
   return Number.isFinite(number) ? number : 0;
 }
 
-// Productiefase van een betaalde order.
+// Pr3nt kan een order al aan een producent geven voordat de klant betaald heeft. Die order hoort dan wel
+// in zijn lijst te staan (hij kreeg er een mail over), maar printen kan pas na betaling.
+const beforePayment = ['', 'received', 'creating_quote', 'quote_sent', 'accepted'];
+export function assignedBeforePayment(quote = {}) {
+  return Boolean(quote.producer) && !quote.archivedAt && !quote.paidAt && beforePayment.includes(String(quote.status || ''));
+}
+
+// Productiefase van een order in de productielijst.
 export function phaseOf(quote = {}) {
   if (quote.status === 'ready_to_ship') return 'ship';
   if (quote.status === 'paid' && !quote.producer) return 'new';
+  if (assignedBeforePayment(quote)) return 'assigned';
   return 'making';
 }
 
 export function inProduction(quote = {}) {
   return !quote.archivedAt && ['paid', 'print_queue', 'ready_to_ship'].includes(quote.status);
+}
+
+// Wat er in de productielijst staat: alles in productie plus orders die al aan iemand gegeven zijn.
+export function onWorkList(quote = {}) {
+  return inProduction(quote) || assignedBeforePayment(quote);
 }
 
 // Eigen team ziet alles. Een producent ziet nieuwe orders (nog van niemand) en zijn eigen orders.
