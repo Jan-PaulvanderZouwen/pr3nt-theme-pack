@@ -63,6 +63,8 @@ async function feeOf(quote) { const { producerFee } = await import('./producers.
 
 // ---------- Losse meldingen ----------
 
+const isPaidOrder = (quote) => Boolean(quote.paidAt) || ['paid', 'print_queue', 'ready_to_ship', 'shipped', 'delivered'].includes(quote.status);
+
 export async function notifyProducerAccepted(username, quote) {
   const account = await producerAccount(username);
   if (!account) return false;
@@ -86,8 +88,23 @@ export async function notifyProducerAssigned(username, quote) {
     intro: `Hoi ${e(firstName(account.name) || 'daar')}, deze order is aan jou gegeven. Hij staat bij je in Productie.`,
     rows: [[orderSummary(quote), euroText(fee.total), fee.ship ? `${euroText(fee.print)} printen + ${euroText(fee.ship)} verzenden` : 'printen'], ['Order', quote.id]],
     button: { href: orderLink(quote), text: 'Order bekijken' },
+    after: isPaidOrder(quote) ? '' : 'Let op: de klant heeft nog niet betaald. Begin pas met printen als de order bij In productie staat.',
   });
   return send(addressOf(account), `Nieuwe order voor jou: ${quote.id}`, html);
+}
+
+// De klant heeft betaald voor een order die al aan deze producent was gegeven: nu mag hij beginnen.
+export async function notifyProducerCanStart(username, quote) {
+  const account = await producerAccount(username);
+  if (!account) return false;
+  const fee = await feeOf(quote);
+  const html = producerMailHtml({
+    title: 'Je kunt beginnen',
+    intro: `Hoi ${e(firstName(account.name) || 'daar')}, de klant heeft betaald. De order die Pr3nt je gaf, staat nu bij je in productie.`,
+    rows: [[orderSummary(quote), euroText(fee.total), fee.ship ? `${euroText(fee.print)} printen + ${euroText(fee.ship)} verzenden` : 'printen'], ['Order', quote.id]],
+    button: { href: orderLink(quote), text: 'Bestanden en details' },
+  });
+  return send(addressOf(account), `Betaald, je kunt beginnen: ${quote.id}`, html);
 }
 
 export async function notifyProducerReleased(username, quote) {

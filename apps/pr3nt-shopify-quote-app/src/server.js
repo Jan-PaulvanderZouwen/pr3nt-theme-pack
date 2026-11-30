@@ -102,6 +102,7 @@ function limit(name, max, windowMs, message) {
   };
 }
 app.post('/admin/login', limit('login', 10, 15 * 60_000, 'Te veel inlogpogingen. Probeer het over een kwartier opnieuw.'));
+app.post('/admin/wachtwoord-vergeten', limit('reset', 5, 15 * 60_000, 'Te veel aanvragen. Probeer het over een kwartier opnieuw.'));
 app.post('/api/quote', limit('quote', 20, 60 * 60_000, 'Je hebt veel aanvragen achter elkaar verstuurd. Probeer het later opnieuw of mail ons.'));
 // Ruim genoeg voor lange artikelen en pagina's uit het website-CMS
 app.use(express.urlencoded({ extended: true, limit: '5mb', parameterLimit: 20000 }));

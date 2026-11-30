@@ -12,7 +12,7 @@ import {
 import { isAdmin, isProducer, readSettings, chargedShipping, isPickup, fillTrackingFromMyParcel } from './myparcel.js';
 import { readQuotes, writeQuotes } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
-import { phaseOf, inProduction, canSee, isMine, producerFee, blockedReason, contactRule, producerConversation, offeredTo } from './producers.js';
+import { phaseOf, inProduction, onWorkList, canSee, isMine, producerFee, blockedReason, contactRule, producerConversation, offeredTo } from './producers.js';
 import { claimOrder } from './claims.js';
 import { notifyProducerAccepted } from './producermail.js';
 import { readPayouts, balanceOf, isEarned, feeLine } from './payouts.js';
@@ -45,6 +45,7 @@ const phases = [
   ['new', 'Nieuwe orders', 'Betaald, nog geen producent'],
   ['making', 'In productie', 'Wordt geprint'],
   ['ship', 'Klaar voor verzending', 'Label erop en wegbrengen'],
+  ['assigned', 'Klaargezet, nog niet betaald', 'Al toegewezen; printen kan zodra de klant betaald heeft'],
 ];
 
 function producerName(username, settings) {
@@ -79,6 +80,7 @@ function rowAction(quote, user) {
   const phase = phaseOf(quote);
   if (phase === 'new') return `<form method="post" action="${action}/accept"><button class="btn btn-dark" type="submit">Accepteren</button></form>`;
   if (!isMine(user, quote)) return '';
+  if (phase === 'assigned') return '<span class="muted small">Wacht op betaling</span>';
   if (phase === 'making') return `<form method="post" action="${action}/status"><button class="btn btn-primary" type="submit" name="status" value="ready_to_ship">Klaar ✓</button></form>`;
   if (waitsForLabel(quote)) return isAdmin(user) ? '<a class="btn" href="/admin/verzenden">Label maken</a>' : '<span class="muted small">Wacht op label</span>';
   const label = quote.myParcelShipmentId ? `<a class="btn" href="/admin/quotes/${encodeURIComponent(quote.id)}/label" target="_blank" rel="noopener">Label</a>` : '';
@@ -95,7 +97,7 @@ function productionRow(quote, user, settings, moved) {
 
 function workPage({ context, user, moved, flash: flashText = '', balance = null }) {
   const { quotes, settings } = context;
-  const orders = quotes.filter((quote) => inProduction(quote) && offeredTo(user, quote, settings))
+  const orders = quotes.filter((quote) => onWorkList(quote) && offeredTo(user, quote, settings))
     .sort((a, b) => (isRush(b) - isRush(a)) || String(a.paidAt || a.createdAt).localeCompare(String(b.paidAt || b.createdAt)));
   const groups = phases.map(([key, label, hint]) => {
     const rows = orders.filter((quote) => phaseOf(quote) === key);
@@ -135,6 +137,7 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const feePanel = `<section class="panel"><div class="panel-head"><h2>Vergoeding</h2><strong class="num">${fee.total ? euro(fee.total) : '-'}</strong></div><div class="panel-body"><dl class="spec"><dt>Printen</dt><dd>${euro(fee.print)}</dd>${fee.ship ? `<dt>Verzenden</dt><dd>${euro(fee.ship)} <span class="muted small">inpakken en wegbrengen; het label betaalt Pr3nt</span></dd><dt>Pakket</dt><dd>${e(packageOf(quote, settings).name)}</dd>` : '<dt>Verzenden</dt><dd class="muted">Niet nodig (afhalen of geen verzendkosten)</dd>'}</dl>${quote.producer && !isProducer(user) ? `<p class="muted small">Producent: ${e(producerName(quote.producer, settings))}</p>` : ''}${feeState}</div></section>`;
   let next = '';
   if (phase === 'new') next = `<form method="post" action="${action}/accept"><button class="btn btn-dark" type="submit">Order accepteren</button></form><p class="muted small">Na accepteren is de order van jou en zien andere producenten hem niet meer.</p>`;
+  else if (mine && phase === 'assigned') next = '<p class="callout"><strong>Nog even wachten</strong>Deze order is al aan jou gegeven, maar de klant heeft nog niet betaald. Zodra dat gebeurd is, staat hij bij In productie en kun je beginnen.</p>';
   else if (mine && phase === 'making') next = `<form method="post" action="${action}/status"><button class="btn btn-primary" type="submit" name="status" value="ready_to_ship">Print is klaar ✓</button></form>`;
   else if (mine && phase === 'ship' && waitsForLabel(quote)) next = isAdmin(user) ? '<div class="btn-row"><a class="btn btn-dark" href="/admin/verzenden">Label maken bij Verzenden</a></div>' : '<p class="muted small">Pr3nt maakt het verzendlabel. Je krijgt een mail zodra het klaarstaat; daarna print je het hier.</p>';
   else if (mine && phase === 'ship') next = `<div class="btn-row">${quote.myParcelShipmentId ? `<a class="btn" href="/admin/quotes/${encodeURIComponent(quote.id)}/label" target="_blank" rel="noopener">Label printen</a>` : ''}<form method="post" action="${action}/status"><button class="btn btn-dark" type="submit" name="status" value="shipped">Verzonden</button></form></div>${quote.myParcelShipmentId ? '<p class="muted small">Print het label, plak het op het pakket en breng het naar een PostNL-punt. Bij Verzonden krijgt de klant de track & trace.</p>' : (chargedShipping(quote) && !isPickup(quote) ? '<p class="muted small">Track & trace is al ingevuld.</p>' : '<p class="muted small">Geen label nodig: deze klant haalt op of betaalde geen verzending. Overleg met Pr3nt hoe de print bij de klant komt.</p>')}`;

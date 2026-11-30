@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assignedBeforePayment } from './producers.js';
 import { applyVatFields, quoteTotalInclVat, quoteVatSummary } from './vat.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -173,12 +174,15 @@ function applyPaymentStatus(quote, payment, paymentId) {
   quote.molliePaymentMethod = payment.method || quote.molliePaymentMethod || '';
   quote.molliePaymentUpdatedAt = now;
   if (payment.status === 'paid') {
+    // Had Pr3nt de order al aan een producent gegeven? Dan gaat hij nu meteen bij die producent in productie.
+    const assignedProducer = assignedBeforePayment(quote) ? quote.producer : '';
     clearWaitingCustomer(quote);
-    quote.status = 'paid';
+    quote.status = assignedProducer ? 'print_queue' : 'paid';
     quote.paidAt = payment.paidAt || now;
     quote.molliePaymentPaidAt = payment.paidAt || now;
     quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
     if (!messageExists(quote, 'Betaling ontvangen via Mollie')) quote.messages.push({ from: 'pr3nt', text: 'Betaling ontvangen via Mollie.', createdAt: quote.paidAt });
+    if (assignedProducer) import('./producermail.js').then(({ notifyProducerCanStart }) => notifyProducerCanStart(assignedProducer, quote)).catch((error) => console.warn('[producent-mail] startmail niet verstuurd:', error.message));
   }
 }
 

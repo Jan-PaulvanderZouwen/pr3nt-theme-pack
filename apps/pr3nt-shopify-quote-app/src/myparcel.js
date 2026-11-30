@@ -42,7 +42,8 @@ export function isProducer(user) { return user?.role === 'producer'; }
 export function isTeam(user) { return isWorker(user) || isProducer(user); }
 function roleOf(value) { return value === 'admin' ? 'admin' : value === 'producer' ? 'producer' : 'worker'; }
 export function setInternalSession(res, user) { res.cookie?.(sessionCookie, makeSession(user), { httpOnly: true, sameSite: 'lax', secure: true, maxAge: 1000 * 60 * 60 * 12 }); if (isAdmin(user) && process.env.ADMIN_KEY) res.cookie?.('pr3nt_admin_key', process.env.ADMIN_KEY, { httpOnly: true, sameSite: 'lax', secure: true, maxAge: 1000 * 60 * 60 * 12 }); }
-function clearInternalSession(res) { res.clearCookie?.(sessionCookie); res.clearCookie?.('pr3nt_worker_key'); }
+// Uitloggen wist ook de admin-sleutel-cookie; anders blijft de browser via die sleutel gewoon ingelogd als admin.
+function clearInternalSession(res) { const options = { httpOnly: true, sameSite: 'lax', secure: true }; [sessionCookie, 'pr3nt_worker_key', 'pr3nt_admin_key'].forEach((name) => res.clearCookie?.(name, options)); }
 
 function defaultSettings() {
   const count = Math.max(1, Number(process.env.PRINTER_COUNT || 2) || 2);

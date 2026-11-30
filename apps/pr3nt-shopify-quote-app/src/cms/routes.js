@@ -7,7 +7,7 @@ import * as v from './views.js';
 import { readQuotes } from '../admin.js';
 import { readSyncState, stopReminders, reminderAfter } from '../webshopsync.js';
 import { readSettings } from '../myparcel.js';
-import { inviteProducer, sendInviteMail, companyFromApplication } from '../producerinvite.js';
+import { inviteProducer, sendInviteMail, companyFromApplication, findAccountByEmail, sendPasswordReset } from '../producerinvite.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 30 } });
 
@@ -27,6 +27,8 @@ const FLASH = {
   herprijsd: 'Verkoopprijzen opnieuw berekend.',
   mail: 'Mail verstuurd.',
   uitgenodigd: 'Goedgekeurd. De producent krijgt een mail om een wachtwoord te kiezen voor app.pr3nt.nl.',
+  appreset: 'Mail verstuurd met een link om een nieuw wachtwoord te kiezen op app.pr3nt.nl.',
+  appreset_mislukt: 'De wachtwoordmail kon niet worden verstuurd. Heeft dit account een e-mailadres, en werkt SMTP?',
   uitnodiging: 'Uitnodiging voor app.pr3nt.nl verstuurd.',
   uitnodiging_mislukt: 'Het account is aangemaakt, maar de mail kon niet worden verstuurd. Check de SMTP-instellingen of stuur de uitnodiging opnieuw.',
   testmail: 'Testmail verstuurd. Kijk in je inbox.',
@@ -424,6 +426,13 @@ export function registerCmsRoutes(app) {
     const b = req.body;
     try {
       if (b.action === 'link') {
+        // Producenten werken op app.pr3nt.nl: dan gaat de resetlink naar de app, niet naar de website.
+        const { customer } = await get(`customers/${id}`);
+        const appAccount = await findAccountByEmail(customer?.email || '');
+        if (appAccount) {
+          if (!(await sendPasswordReset(appAccount, { byAdmin: true }))) throw new Error('De mail kon niet worden verstuurd. Check de SMTP-instellingen van app.pr3nt.nl.');
+          return go(res, `/klanten/${id}`, 'appreset');
+        }
         const { sent } = await post(`customers/${id}/reset-link`);
         if (!sent) throw new Error('De mail kon niet worden verstuurd. Werkt e-mail van de website? (Instellingen › E-mail)');
         return go(res, `/klanten/${id}`, 'mail');
@@ -469,6 +478,11 @@ export function registerCmsRoutes(app) {
       return go(res, '/producenten', sent ? 'uitgenodigd' : 'uitnodiging_mislukt');
     }
     go(res, '/producenten', req.params.action === 'verwijderen' ? 'verwijderd' : 'bijgewerkt');
+  });
+  r('post', '/producenten/wachtwoord', 'cms-producers', async (req, res) => {
+    let sent = false;
+    try { sent = await sendPasswordReset(await findAccountByEmail(str(req.body.email)), { byAdmin: true }); } catch (error) { console.warn('[wachtwoord] resetmail niet verstuurd:', error.message); }
+    go(res, '/producenten', sent ? 'appreset' : 'appreset_mislukt');
   });
   r('post', '/producenten/uitnodigen', 'cms-producers', async (req, res) => {
     const sent = await invite({ email: str(req.body.email), name: str(req.body.name), company: str(req.body.company) });
