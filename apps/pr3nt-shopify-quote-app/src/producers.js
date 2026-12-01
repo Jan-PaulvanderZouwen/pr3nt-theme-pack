@@ -77,6 +77,8 @@ function round(value) { return Math.round(money(value) * 100) / 100; }
 
 const blockedWords = ['instagram', 'insta', 'facebook', 'tiktok', 'whatsapp', 'telegram', 'linkedin', 'youtube', 'pinterest', 'etsy', 'marktplaats', 'bol.com', 'kvk', 'mijn bedrijf', 'ons bedrijf', 'mijn zaak', 'mijn webshop', 'mijn website', 'onze website', 'rechtstreeks', 'buiten pr3nt', 'zonder pr3nt'];
 
+const directContact = ['bel me', 'bel mij', 'belt u', 'bel ons', 'app me', 'app mij', 'mail me', 'mail mij', 'mail ons', 'mijn nummer', 'mijn mail', 'ons nummer', 'ons mailadres', 'direct contact'];
+
 function normalize(text = '') {
   return String(text).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 }
@@ -90,6 +92,12 @@ export function blockedReason(text = '', user = {}) {
   if (/https?:\/\/|www\.|\b[a-z0-9-]{2,}\.(nl|com|be|de|eu|net|org|shop|store|io|info)\b/i.test(withoutOwn)) return 'een website of link';
   if (/(\+|00)\d{2}[\s-]?\d|(^|\D)0\d([\s-]?\d){8}(\D|$)/.test(raw)) return 'een telefoonnummer';
   if (/(^|\s)@[a-z0-9_.]{3,}/i.test(raw)) return 'een social-media-account';
+  // Omzeilingen: 'info (at) bedrijf punt nl', telefoonnummers met spaties of punten, verzoeken om direct contact.
+  if (/\(at\)|\[at\]|\bapenstaartje\b|\b(gmail|hotmail|outlook|icloud|ziggo|kpnmail)\b/i.test(plain)) return 'een e-mailadres';
+  if (/\b(punt|dot)\s*(nl|com|be|de|eu|net|org|shop)\b/i.test(plain)) return 'een website of link';
+  if ((raw.match(/\d/g) || []).length >= 9 && /\d[\d\s.\-()]{8,}\d/.test(raw) && !/€|eur|mm|cm|gram|\bg\b/i.test(raw)) return 'een telefoonnummer';
+  const direct = directContact.find((item) => plain.includes(item));
+  if (direct) return `een verzoek om direct contact (“${direct}”)`;
   const word = blockedWords.find((item) => plain.includes(item));
   if (word) return `het woord “${word}”`;
   const company = normalize(user.company || '').trim();
