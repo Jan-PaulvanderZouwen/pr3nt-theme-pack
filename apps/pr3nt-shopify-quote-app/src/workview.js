@@ -398,9 +398,15 @@ export function registerWorkViewRoutes(app) {
       return res.status(422).send(orderPage({ quote, context, user, draft: text, flash: `Niet verstuurd: je bericht bevat ${reason}. Dat mag niet in contact met de klant. Pas het aan en probeer opnieuw.` }));
     }
     quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
-    quote.messages.push({ from: 'pr3nt', text, createdAt: new Date().toISOString(), producer: user.username });
-    quote.updatedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    quote.messages.push({ from: 'pr3nt', text, createdAt: now, producer: user.username });
+    quote.updatedAt = now;
+    // De klant krijgt een seintje van pr3nt (afzender en antwoordadres Pr3nt) en leest/antwoordt in het portaal.
+    // Hoogstens één mail per uur per order, zodat een paar berichten achter elkaar geen mailregen geven.
+    const notify = quote.email && (!quote.messageMailAt || Date.parse(now) - Date.parse(quote.messageMailAt) > 60 * 60 * 1000);
+    if (notify) quote.messageMailAt = now;
     await writeQuotes(quotes);
+    if (notify) sendCustomerMail(quote, 'Nieuw bericht over je print', 'We hebben een vraag of update over je print voor je klaargezet. Lees en beantwoord het bericht in je klantportaal, dan kunnen we verder.', 'Lees het bericht').catch((error) => console.warn('Berichtmail niet verstuurd:', error.message));
     return res.redirect(`/admin/work/orders/${encodeURIComponent(quote.id)}?sent=1#gesprek`);
   });
 
