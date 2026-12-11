@@ -1,80 +1,78 @@
-// Prijzen per kleur uit de Bambu Lab EU-webshop (een Shopify-winkel) halen, voor 'Filament via Pr3nt'.
-// We lezen de openbare productdata (/products/<naam>.js): per variant kleur, spoel/refill, gewicht en prijs.
-// Lukt het niet (andere productnaam, winkel blokkeert), dan blijven de prijzen die je zelf invulde gewoon staan.
-const store = String(process.env.BAMBU_STORE_URL || 'https://eu.store.bambulab.com/nl-nl').replace(/\/$/, '');
+// Prijzen per kleur uit de Bambu Lab EU-webshop halen, voor 'Filament via Pr3nt'.
+// Elke productpagina (bijv. /nl/products/pla-matte) bevat een <script id="product-jsonld"> met alle varianten:
+// "PLA Matte - Ivory White (11100) / Bijvullen / 1 kg" met offers.price in euro's (gecontroleerd op 2026-12-11).
+// Lukt het niet, dan blijven de prijzen die je zelf invulde gewoon staan.
+const store = String(process.env.BAMBU_STORE_URL || 'https://eu.store.bambulab.com/nl').replace(/\/$/, '');
 
-// Mogelijke productnamen in de winkel, per materiaal. De eerste die werkt, telt.
+// Productnamen in de winkel, per materiaal. De eerste die werkt, telt. (petg-hf verwijst naar PETG Matte, dus niet gebruiken.)
 const handles = {
-  'pla matte': ['pla-matte', 'pla-matte-filament'],
-  pla: ['pla-basic-filament', 'pla-basic'],
-  petg: ['petg-hf', 'petg-hf-filament', 'petg-basic', 'petg-basic-filament'],
+  'pla matte': ['pla-matte'],
+  pla: ['pla-basic-filament'],
+  'pla basic': ['pla-basic-filament'],
+  petg: ['petg-basic'],
+  'petg basic': ['petg-basic'],
 };
 
-const dutch = { black: 'Zwart', white: 'Wit', grey: 'Grijs', gray: 'Grijs', red: 'Rood', blue: 'Blauw', green: 'Groen', yellow: 'Geel', orange: 'Oranje', purple: 'Paars', pink: 'Roze', brown: 'Bruin', beige: 'Beige', gold: 'Goud', silver: 'Zilver', cyan: 'Cyaan', magenta: 'Magenta', ivory: 'Ivoor', charcoal: 'Antraciet', navy: 'Marineblauw' };
 const key = (value = '') => String(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-// 'Matte Ivory White (11100)' → 'Ivory White'; enkelwoordige Engelse kleuren naar het Nederlands.
+// 'Ivory White (11100)' → 'Ivory White'; 'Oranje(30301)' → 'Oranje'.
 export function colorName(raw = '') {
-  const text = String(raw).replace(/\(.*?\)/g, '').replace(/\b(matte|basic|hf|pla|petg)\b/gi, '').replace(/\s+/g, ' ').trim();
-  const word = key(text);
-  return dutch[word] || text;
+  return String(raw).replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function priceOf(variant) {
-  const raw = variant?.price;
-  if (typeof raw === 'number') return Math.round(raw) / 100; // .js geeft centen
-  const number = Number(String(raw || '').replace(',', '.'));
-  return Number.isFinite(number) ? number : 0;
-}
-
-// Uit alle varianten per kleur de 1 kg-spoel (met spoel als die er is, anders de goedkoopste 1 kg).
-export function pricesFromProduct(type, product = {}) {
-  const variants = Array.isArray(product.variants) ? product.variants : [];
+// Per kleur de prijs van 1 kg: navulling (refill) of, met spool = true, de spoel als die er is.
+export function pricesFromProductGroup(type, group = {}, { spool = false } = {}) {
+  const variants = Array.isArray(group.hasVariant) ? group.hasVariant : [];
   const byColor = new Map();
   for (const variant of variants) {
-    const parts = [variant.option1, variant.option2, variant.option3].filter(Boolean).map(String);
-    if (!parts.length && variant.title) parts.push(...String(variant.title).split(' / '));
-    const weight = parts.find((part) => /\d\s*(kg|g)\b/i.test(part)) || '';
-    if (weight && !/^1\s*kg/i.test(weight.trim()) && !/1000\s*g/i.test(weight)) continue;
-    const kind = parts.find((part) => /spool|spoel|refill|navulling/i.test(part)) || '';
-    const colorPart = parts.find((part) => part !== weight && part !== kind) || '';
+    const name = String(variant?.name || '');
+    const parts = name.replace(/^[^-]*-\s*/, '').split(' / ').map((part) => part.trim());
+    if (parts.length < 2) continue;
+    const [colorPart, kind = '', weight = ''] = parts;
+    if (weight && !/^1\s*kg$/i.test(weight)) continue;
+    const price = Number(variant?.offers?.price);
     const color = colorName(colorPart);
-    const price = priceOf(variant);
     if (!color || !(price > 0)) continue;
-    const withSpool = /spool|spoel/i.test(kind) && !/refill|zonder|without/i.test(kind);
-    const current = byColor.get(color);
-    const better = !current || (withSpool && !current.withSpool) || (withSpool === current.withSpool && price < current.price);
-    if (better) byColor.set(color, { type, color, price, withSpool });
+    const isSpool = /spoel|spool/i.test(kind);
+    const entry = byColor.get(color) || {};
+    if (isSpool) entry.spool = Math.min(entry.spool || Infinity, price); else entry.refill = Math.min(entry.refill || Infinity, price);
+    byColor.set(color, entry);
   }
-  return [...byColor.values()].map(({ type: t, color, price }) => ({ type: t, color, price }));
+  return [...byColor.entries()].map(([color, entry]) => ({ type, color, price: spool ? (entry.spool || entry.refill) : (entry.refill || entry.spool) }));
 }
 
-async function getJson(url) {
+export function productGroupFromHtml(html = '') {
+  const match = String(html).match(/<script[^>]*id="product-jsonld"[^>]*>([\s\S]*?)<\/script>/i) || String(html).match(/<script[^>]*type="application\/ld\+json"[^>]*>(\s*\{[\s\S]*?"ProductGroup"[\s\S]*?)<\/script>/i);
+  if (!match) throw new Error('geen productgegevens op de pagina');
+  return JSON.parse(match[1]);
+}
+
+async function getText(url) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const response = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'pr3nt-filament-prices/1.0' }, signal: controller.signal });
+    const response = await fetch(url, { headers: { accept: 'text/html', 'accept-language': 'nl-NL,nl;q=0.9', 'user-agent': 'Mozilla/5.0 (compatible; pr3nt-filament-prijzen/1.0)' }, signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
+    return await response.text();
   } finally { clearTimeout(timer); }
 }
 
-export async function fetchBambuPrices(types = []) {
+export async function fetchBambuPrices(types = [], { spool = false } = {}) {
   const colors = [];
   const failed = [];
-  let error = '';
+  const errors = [];
   for (const type of types) {
     const list = handles[key(type)] || [key(type).replace(/\s+/g, '-')];
     let found = [];
     for (const handle of list) {
       try {
-        const product = await getJson(`${store}/products/${handle}.js`);
-        found = pricesFromProduct(type, product);
+        found = pricesFromProductGroup(type, productGroupFromHtml(await getText(`${store}/products/${handle}`)), { spool });
         if (found.length) break;
-      } catch (err) { error = `${handle}: ${err.message}`; }
+      } catch (err) { errors.push(`${type}: ${err.message}`); }
     }
     if (found.length) colors.push(...found); else failed.push(type);
   }
-  if (!colors.length) console.warn('[filament] Bambu Lab-prijzen niet opgehaald:', error || 'geen varianten');
+  const error = errors.join('; ');
+  if (errors.length) console.warn('[filament] Bambu Lab-prijzen:', error);
   return { colors, failed, error };
 }
