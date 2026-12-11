@@ -89,8 +89,15 @@ function checkLine(check) {
     : `<span class="fil-check is-missing">⚠ ${e(check.text)}</span>`;
 }
 
+// Producent kan de filamentwaarschuwing uitzetten onder Account.
+function stockCheckOff(user, settings) {
+  const account = (settings?.users || []).find((item) => sameUser(item.username, user.username));
+  return account?.stockCheck === 'off';
+}
+
 function stockCheck(quote, user, context) {
   if (!isProducer(user) || phaseOf(quote) !== 'new') return null;
+  if (stockCheckOff(user, context.settings)) return null;
   return filamentCheck(quote, user.username, context.filament || { deliveries: [], usage: [], requests: [] });
 }
 
@@ -427,9 +434,9 @@ export function registerWorkViewRoutes(app) {
     const user = req.internalUser;
     // Filament mist? Eerst waarschuwen op de orderpagina; met 'Toch printen' (force) gaat het gewoon door.
     if (isProducer(user) && req.body?.force !== '1') {
-      const [quotes, filament] = await Promise.all([readQuotes(), readFilament()]);
+      const [quotes, filament, settings] = await Promise.all([readQuotes(), readFilament(), readSettings()]);
       const quote = quotes.find((item) => item.id === req.params.id && !item.archivedAt);
-      if (quote && phaseOf(quote) === 'new' && !filamentCheck(quote, user.username, filament).ok) return res.redirect(`/admin/work/orders/${encodeURIComponent(quote.id)}?filament=1`);
+      if (quote && phaseOf(quote) === 'new' && !stockCheckOff(user, settings) && !filamentCheck(quote, user.username, filament).ok) return res.redirect(`/admin/work/orders/${encodeURIComponent(quote.id)}?filament=1`);
     }
     const result = await exclusive(async () => {
       const quotes = await readQuotes();
