@@ -19,6 +19,7 @@ import { quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatR
 import { viewerScript, quoteFiles, fileName, fileExt } from './portalview.js';
 import { producerFee } from './producers.js';
 import { packageOptions, packageOf, pickupOption, shippingLineFor } from './packages.js';
+import { readReminderState, reminderEntry, reminderStatus } from './quotereminders.js';
 
 // ---------- Inloggen ----------
 
@@ -140,7 +141,7 @@ function archivePage({ quotes, user, context }) {
   const rows = archived.map((quote) => {
     const until = new Date(quote.deleteAfter || archiveDeleteDate(quote.archivedAt));
     const days = Math.max(0, Math.ceil((until.getTime() - Date.now()) / 86400000));
-    return `<li class="archive-row"><span class="avatar sm" aria-hidden="true">${e(initials(quote.name))}</span><span><strong>${e(quote.name || 'Gearchiveerde aanvraag')}</strong><small class="mono">${e(quote.id)}</small></span><span class="muted small">Gearchiveerd ${e(ago(quote.archivedAt))}</span><span class="pill ${days < 7 ? 'wait' : ''}">Nog ${plural(days, 'dag', 'dagen')}</span></li>`;
+    return `<li class="archive-row"><span class="avatar sm" aria-hidden="true">${e(initials(quote.name))}</span><span><strong>${e(quote.name || 'Gearchiveerde aanvraag')}</strong><small class="mono">${e(quote.id)}</small></span><span class="muted small">${quote.closedReason ? 'Offerte verlopen, gesloten' : 'Gearchiveerd'} ${e(ago(quote.archivedAt))}</span><span class="pill ${days < 7 ? 'wait' : ''}">Nog ${plural(days, 'dag', 'dagen')}</span></li>`;
   }).join('');
   const head = pageHead({ eyebrow: '<a class="back" href="/admin">← Orders</a>', title: 'Archief', text: `Gearchiveerde aanvragen verdwijnen na ${archiveRetentionDays} dagen vanzelf, inclusief bestanden.` });
   const body = archived.length ? `<section class="panel"><ul class="archive-list">${rows}</ul></section>` : `<section class="panel">${emptyState('Het archief is leeg', 'Niks weggegooid. Netjes.')}</section>`;
@@ -297,7 +298,7 @@ function morePanel(quote) {
   return `<section class="panel" aria-labelledby="more-title"><div class="panel-head"><h2 id="more-title">Intern</h2></div><div class="panel-body"><label class="field"><span>Notitie voor jezelf <small>(klant ziet dit niet)</small></span><textarea name="internalNote" form="quote-form" data-autosize placeholder="Bijv. eerst testprint op 0,16 mm">${e(quote.internalNote || '')}</textarea></label><details class="reveal"><summary class="btn btn-quiet">Status handmatig wijzigen</summary><label class="field"><span>Status <small>(gaat normaal vanzelf, klant krijgt een mail bij wijziging)</small></span><select name="status" form="quote-form" data-status-select>${options}</select><input type="hidden" name="statusWas" form="quote-form" value="${e(current)}"></label></details><form method="post" action="/admin/quotes/${encodeURIComponent(quote.id)}/delete" data-confirm="Deze aanvraag naar het archief verplaatsen? Na ${archiveRetentionDays} dagen worden de gegevens en bestanden definitief verwijderd."><button class="btn btn-quiet danger-link" type="submit">Naar archief</button></form></div></section>`;
 }
 
-function nextStep(quote, settings) {
+function nextStep(quote, settings, reminder = null) {
   const name = firstName(quote);
   const lines = quoteLines(quote).length;
   const shipping = shippingOf(quote);
@@ -305,7 +306,15 @@ function nextStep(quote, settings) {
   const step = (title, text, actions = '') => `<section class="next" aria-label="Volgende stap"><span class="label">Volgende stap</span><div class="next-main"><div><h2>${title}</h2><p>${text}</p></div>${actions ? `<div class="btn-row">${actions}</div>` : ''}</div></section>`;
   if (isWaiting(quote)) return step('Wacht op reactie van de klant', `Je hebt ${e(name)} iets gevraagd. Zodra er antwoord is, zie je het in het gesprek.`, '<a class="btn" href="#gesprek">Naar gesprek</a>');
   if (needsQuote(quote)) return step(lines ? 'Offerte afmaken en versturen' : 'Maak de offerte', `Vul de regels in of laad de standaardofferte. Bij opslaan krijgt ${e(name)} automatisch een mail met de prijs en een betaallink.`, '<a class="btn btn-dark" href="#offerte">Naar offerte</a>');
-  if (quote.status === 'quote_sent' && !isAccepted(quote)) return step(`Wacht op akkoord van ${e(name)}`, quote.quoteSentAt ? `De offerte is ${e(ago(quote.quoteSentAt))} gemaild. Je hoeft nu niks te doen.` : 'De offerte staat in het portaal, maar is nog niet gemaild. Sla op om hem te versturen.');
+  if (quote.status === 'quote_sent' && !isAccepted(quote)) {
+    if (!quote.quoteSentAt) return step(`Wacht op akkoord van ${e(name)}`, 'De offerte staat in het portaal, maar is nog niet gemaild. Sla op om hem te versturen.');
+    // Automatische herinneringen (na 3 en 7 dagen) en sluiten na 10 dagen: zie quotereminders.js
+    const status = reminder ? reminderStatus(quote, reminder) : null;
+    const toggle = status && !status.reacted
+      ? `<form method="post" action="/admin/quotes/${encodeURIComponent(quote.id)}/reminders"><button class="btn btn-quiet" type="submit" name="action" value="${status.stopped ? 'on' : 'off'}">${status.stopped ? 'Herinneringen weer aanzetten' : 'Herinneringen uitzetten'}</button></form>`
+      : '';
+    return step(`Wacht op akkoord van ${e(name)}`, `De offerte is ${e(ago(quote.quoteSentAt))} gemaild. Je hoeft nu niks te doen.${status ? ` ${e(status.text)}` : ''}`, toggle);
+  }
   if (isAccepted(quote) && !isPaid(quote)) return step('Wacht op betaling', `${e(name)} heeft akkoord gegeven. Zodra Mollie de betaling meldt, gaat de order vanzelf naar Betaald.`);
   if (quote.status === 'paid' && !quote.producer) return step('Wacht op een producent', 'Betaald. De order staat bij Productie open voor producenten. Wil je hem zelf printen of aan iemand geven? Kies dat bij Productie hiernaast.', `<form method="post" action="/admin/work/orders/${encodeURIComponent(quote.id)}/accept"><button class="btn btn-dark" type="submit">Zelf printen</button></form>`);
   if (['paid', 'print_queue'].includes(quote.status)) {
@@ -339,7 +348,7 @@ function savedNotice(quote, saved) {
   return notice('Opgeslagen.');
 }
 
-function detailPage({ quote, quotes, settings, user, context, saved }) {
+function detailPage({ quote, quotes, settings, user, context, saved, reminder }) {
   const portal = portalUrl(quote);
   const shop = quote.source === 'webshop';
   const created = quote.createdAt ? `${shop ? 'besteld' : 'aangevraagd'} ${ago(quote.createdAt)}` : '';
@@ -354,7 +363,7 @@ function detailPage({ quote, quotes, settings, user, context, saved }) {
   const savebar = `<div class="savebar" data-savebar><span class="savebar-text" data-save-text>Alles is opgeslagen</span><span class="muted small kbd-hint">Ctrl + S</span><form id="quote-form" method="post" action="/admin/quotes/${encodeURIComponent(quote.id)}" data-dirty-form data-paid="${paid}" data-sent="${sent}"><button class="btn btn-primary" type="submit" data-save-label>Opslaan</button></form></div>`;
   const main = `<div class="stack">${quoteEditor(quote, settings)}${messagesPanel(quote, settings)}${filesPanel(quote)}</div>`;
   const side = `<div class="stack">${customerPanel(quote, quotes)}${requestPanel(quote)}${paymentPanel(quote)}${shippingPanel(quote)}${productionPanel(quote, settings)}${morePanel(quote)}</div>`;
-  const body = `${savedNotice(quote, saved)}${head}<div class="detail-status">${statusBar(quote)}${nextStep(quote, settings)}</div><div class="detail-layout">${main}${side}</div>${savebar}`;
+  const body = `${savedNotice(quote, saved)}${head}<div class="detail-status">${statusBar(quote)}${nextStep(quote, settings, reminder)}</div><div class="detail-layout">${main}${side}</div>${savebar}`;
   return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body, scripts: viewerScript(quote) });
 }
 
@@ -406,7 +415,8 @@ export function registerAdminViewRoutes(app) {
     ensurePortalToken(quote);
     applyAutomaticStatus(quote);
     await writeQuotes(quotes);
-    res.send(detailPage({ quote, quotes, settings: context.settings, user: req.internalUser, context, saved: req.query.saved === '1' }));
+    const reminder = reminderEntry(await readReminderState(), quote);
+    res.send(detailPage({ quote, quotes, settings: context.settings, user: req.internalUser, context, saved: req.query.saved === '1', reminder }));
   });
 }
 

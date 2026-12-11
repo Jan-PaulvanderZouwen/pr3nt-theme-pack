@@ -101,10 +101,10 @@ function quoteSummaryHtml(quote) {
   return `<table style="width:100%;border-collapse:collapse;margin:18px 0"><thead><tr><th style="text-align:left;padding:10px;border-bottom:1px solid #e5e7eb">Omschrijving</th><th style="text-align:right;padding:10px;border-bottom:1px solid #e5e7eb">Aantal</th><th style="text-align:right;padding:10px;border-bottom:1px solid #e5e7eb">Prijs excl. btw</th><th style="text-align:right;padding:10px;border-bottom:1px solid #e5e7eb">Totaal excl. btw</th></tr></thead><tbody>${quoteRowsHtml(quote)}</tbody><tfoot>${vatRowsHtml(quote)}</tfoot></table>`;
 }
 
-function html(quote, title, message, cta = 'Open mijn klantportaal') {
+function html(quote, title, message, cta = 'Open mijn klantportaal', options = {}) {
   const payUrl = paymentUrl(quote);
-  const useMollieCta = quote.status === 'quote_sent' && payUrl && quote.manualStatus !== 'waiting_customer';
-  const url = useMollieCta ? `${portalUrl(quote)}/pay` : portalUrl(quote);
+  const useMollieCta = !options.url && quote.status === 'quote_sent' && payUrl && quote.manualStatus !== 'waiting_customer';
+  const url = options.url || (useMollieCta ? `${portalUrl(quote)}/pay` : portalUrl(quote));
   const ctaText = useMollieCta ? 'betaal veilig via Mollie' : cta;
   const fallbackUrl = useMollieCta ? portalUrl(quote) : url;
   const tracking = quote.status === 'shipped' && quote.trackingCode ? `<div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:14px;margin:18px 0"><strong>Track & trace</strong><br>${e(quote.trackingCode)}${trackingUrl(quote, shippingOf(quote)) ? `<br><a href="${e(trackingUrl(quote, shippingOf(quote)))}" style="color:#06603f;font-weight:700">Volg je pakket bij ${e(carrierName(quote))}</a>` : ''}</div>` : '';
@@ -113,14 +113,15 @@ function html(quote, title, message, cta = 'Open mijn klantportaal') {
   return `<div style="margin:0;padding:0;background:#f4f6f5;font-family:Arial,sans-serif;color:#101820"><div style="max-width:680px;margin:0 auto;padding:28px 16px"><div style="background:#fff;border:1px solid #e5e7eb;border-radius:24px;overflow:hidden"><div style="padding:28px;background:#101820;color:#fff"><div style="font-size:24px;font-weight:900">pr3nt.nl</div><h1 style="margin:22px 0 8px;font-size:30px;line-height:1.08">${e(title)}</h1><p style="margin:0;color:#d7dde0">Project ${e(quote.id)}</p></div><div style="padding:28px"><p>Hoi ${e(quote.name || '')},</p><p style="line-height:1.6">${e(message)}</p>${summary}${tracking}<p style="margin:24px 0"><a href="${e(url)}" style="display:inline-block;background:#00d084;color:#082115;text-decoration:none;padding:14px 20px;border-radius:999px;font-weight:800">${e(ctaText)}</a></p><p style="font-size:14px;color:#667085;line-height:1.5">Werkt de knop niet? Kopieer deze link:<br><span style="word-break:break-all">${e(url)}</span></p>${portalFallback}<p>Groet,<br><strong>pr3nt.nl</strong></p></div></div></div></div>`;
 }
 
-export async function sendCustomerMail(quote, title, message, cta) {
+// options.url: eigen knop-link in plaats van het klantportaal (bijv. als de offerte gesloten is).
+export async function sendCustomerMail(quote, title, message, cta, options = {}) {
   if (!quote?.email) return;
   const from = process.env.MAIL_FROM || process.env.SMTP_USER;
   await mailer().sendMail({
     from,
     to: quote.email,
     subject: `${title} · pr3nt.nl`,
-    html: html(quote, title, message, cta),
+    html: html(quote, title, message, cta, options),
   });
 }
 

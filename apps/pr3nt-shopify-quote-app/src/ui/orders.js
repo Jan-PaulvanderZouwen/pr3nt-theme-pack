@@ -84,7 +84,7 @@ export function groupsOf(quote) {
   return list;
 }
 
-const systemPattern = /betaallink|mollie|myparcel|verzendlabel|offerte is verstuurd|wacht op klantreactie|gearchiveerd|status bijgewerkt/i;
+const systemPattern = /betaallink|mollie|myparcel|verzendlabel|offerte is verstuurd|wacht op klantreactie|gearchiveerd|status bijgewerkt|herinnering gemaild|offerte gesloten/i;
 
 export function isSystemMessage(message = {}) {
   return message.from !== 'klant' && systemPattern.test(String(message.text || ''));
