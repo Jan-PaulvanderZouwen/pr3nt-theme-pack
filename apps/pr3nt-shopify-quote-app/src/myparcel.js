@@ -471,7 +471,7 @@ export function registerMyParcelRoutes(app) {
   };
   // Producenten mogen alleen labels van hun eigen orders printen.
   const requireTeam = (req, res, next) => { const user = sessionUser(req); if (!isTeam(user)) return res.status(401).send(loginHtml()); req.internalUser = user; return next(); };
-  const mayPrint = (user, quote) => isWorker(user) || (isProducer(user) && quote.producer === user.username);
+  const mayPrint = (user, quote) => isWorker(user) || (isProducer(user) && String(quote.producer || '').toLowerCase() === String(user.username || '').toLowerCase());
   app.get('/admin/quotes/:id/label', requireTeam, async (req, res) => {
     const quote = (await readQuotes()).find((item) => item.id === req.params.id);
     if (!quote || !mayPrint(req.internalUser, quote)) return res.status(404).send('Order niet gevonden');

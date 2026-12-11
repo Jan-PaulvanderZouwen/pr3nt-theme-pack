@@ -343,3 +343,6 @@ h3 { font-size: 14px; }
 .option-hint { color: var(--orange-ink); font-size: 12px; }
 .option-hint button { padding: 0; border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .form-grid:has([data-option-field]) { align-items: start; }
+.request-text { margin: 0 0 10px; white-space: pre-line; }
+.request-notes { margin: 0 0 10px; padding-left: 18px; font-size: 13px; }
+.next .btn-warn { background: var(--orange); border-color: var(--orange); color: #2B1300; }

@@ -12,7 +12,7 @@ import { notifyLabelsReady, notifyPayoutPaid } from './producermail.js';
 
 const dateText = (value) => (value ? new Date(value).toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'short' }) : '');
 const kpi = (label, value, hint = '', index = 0) => `<div class="kpi" style="--i:${index}"><span class="label">${e(label)}</span><strong class="num">${value}</strong>${hint ? `<small>${hint}</small>` : ''}</div>`;
-const nameOf = (username, settings) => (settings.users || []).find((user) => user.username === username)?.name || username || '';
+const nameOf = (username, settings) => (settings.users || []).find((user) => String(user.username).toLowerCase() === String(username || '').toLowerCase())?.name || username || '';
 
 // ---------- Verzenden ----------
 

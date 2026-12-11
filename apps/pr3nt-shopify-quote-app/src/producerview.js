@@ -4,8 +4,8 @@ import { e } from './ui/layout.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, greeting, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
-import { inProduction, phaseOf, offeredTo, producerFee, accountOf } from './producers.js';
-import { readFilament, canonicalOption } from './filament.js';
+import { inProduction, phaseOf, offeredTo, producerFee, accountOf, sameUser } from './producers.js';
+import { readFilament, canonicalOption, shopQuote } from './filament.js';
 import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament } from './payouts.js';
 
 const money = (value) => { const number = Number(String(value ?? '0').replace(',', '.')); return Number.isFinite(number) ? number : 0; };
@@ -97,24 +97,29 @@ function monthKeys(count = 6) {
 const monthName = (key) => new Date(`${key}-15T12:00:00Z`).toLocaleDateString('nl-NL', { month: 'short' }).replace('.', '');
 
 function statsPage({ context, user }) {
-  const mine = context.quotes.filter((quote) => quote.producer === user.username);
+  const mine = context.quotes.filter((quote) => sameUser(quote.producer, user.username));
   const done = mine.filter(isEarned);
   const months = monthKeys(6).map((key) => { const list = done.filter((quote) => earnedAt(quote).slice(0, 7) === key); return { key, count: list.length, amount: list.reduce((sum, quote) => sum + feeLine(quote).total, 0) }; });
   const max = Math.max(1, ...months.map((month) => month.amount));
   const thisMonth = months[months.length - 1];
   const lastMonth = months[months.length - 2];
   const delta = lastMonth.amount > 0 ? Math.round(((thisMonth.amount - lastMonth.amount) / lastMonth.amount) * 100) : null;
+  // Geprint = klaar gemeld of verzonden, ook als het pakket nog niet weg is (verdiend telt pas bij verzenden).
+  const printedAt = (quote) => String(quote.readyAt || quote.shippedAt || quote.deliveredAt || (isEarned(quote) ? earnedAt(quote) : '') || '');
+  const printed = mine.filter((quote) => ['ready_to_ship', 'shipped', 'delivered'].includes(quote.status) || isEarned(quote));
+  const printedNow = printed.filter((quote) => printedAt(quote).slice(0, 7) === thisMonth.key);
   const lead = done.map((quote) => (new Date(quote.readyAt || quote.shippedAt) - new Date(quote.producerAcceptedAt)) / 3600000).filter((hours) => Number.isFinite(hours) && hours >= 0).sort((a, b) => a - b);
   const median = lead.length ? lead[Math.floor(lead.length / 2)] : null;
   const leadText = median === null ? '-' : median < 24 ? `${Math.max(1, Math.round(median))} uur` : `${(median / 24).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} dagen`;
   const ratings = done.map((quote) => money(quote.review?.rating)).filter((rating) => rating > 0);
-  const rating = ratings.length ? (ratings.reduce((sum, value) => sum + value, 0) / ratings.length).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) : '-';
+  const rating = ratings.length ? (ratings.reduce((sum, value) => sum + value, 0) / ratings.length).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) : '';
   const hours = done.reduce((sum, quote) => sum + printHours(quote), 0);
+  const hoursNow = printedNow.reduce((sum, quote) => sum + printHours(quote), 0);
   const kpis = `<section class="kpis kpis-4">${[
-    kpi('Deze maand', e(euro(thisMonth.amount)), delta === null ? plural(thisMonth.count, 'order', 'orders') : `${delta >= 0 ? '+' : ''}${delta}% t.o.v. vorige maand`, 0),
-    kpi('Orders geleverd', String(done.length), `${e(hoursText(hours))} geprint`, 1),
-    kpi('Accepteren tot klaar', e(leadText), 'mediaan', 2),
-    kpi('Klantbeoordeling', e(rating), ratings.length ? `${plural(ratings.length, 'review', 'reviews')}` : 'nog geen reviews', 3),
+    kpi('Geprint deze maand', String(printedNow.length), printedNow.length ? `${e(hoursText(hoursNow))} printtijd` : 'Klaar gemeld of verzonden', 0),
+    kpi('Verdiend deze maand', e(euro(thisMonth.amount)), delta === null ? `${plural(thisMonth.count, 'order', 'orders')} verzonden` : `${delta >= 0 ? '+' : ''}${delta}% t.o.v. vorige maand`, 1),
+    kpi('Orders geleverd', String(done.length), `${e(hoursText(hours))} geprint${rating ? ` · ★ ${e(rating)}` : ''}`, 2),
+    kpi('Accepteren tot klaar', e(leadText), 'mediaan', 3),
   ].join('')}</section>`;
   const chart = `<div class="bars" style="grid-template-columns:repeat(6,minmax(0,1fr))" role="img" aria-label="Verdiend per maand">${months.map((month, index) => `<div class="bar-col" style="--i:${index}"><div class="bar-pair"><i class="bar-b" style="--h:${(month.amount / max) * 100}%" title="${e(euro(month.amount))} · ${month.count} orders"></i></div><span>${e(monthName(month.key))}</span></div>`).join('')}</div><p class="legend"><span class="key-b">Verdiend per maand</span>${thisMonth.count ? `<span class="muted">${plural(thisMonth.count, 'order', 'orders')} deze maand</span>` : ''}</p>`;
   const tally = new Map();
@@ -172,10 +177,11 @@ export function registerProducerViewRoutes(app) {
   app.post('/admin/work/filament', producerOnly, async (req, res) => {
     const { account } = await load(req.internalUser);
     const data = await readFilament();
-    const pick = (key) => canonicalOption(data, key, cleanText(req.body?.[key] === '__new' ? req.body?.[`${key}New`] : req.body?.[key], 60));
-    const color = pick('color');
-    if (!color) return res.redirect('/admin/filament');
-    await requestFilament(account, { color, type: pick('type') || 'PLA', kilos: req.body?.kilos, note: req.body?.note });
+    const color = canonicalOption(data, 'color', cleanText(req.body?.color === '__new' ? req.body?.colorNew : req.body?.color, 60));
+    // Alleen de materialen die Pr3nt levert; de prijs rekent de server zelf uit.
+    const offer = shopQuote(data.shop, cleanText(req.body?.type, 60), req.body?.kilos);
+    if (!color || !offer) return res.redirect('/admin/filament');
+    await requestFilament(account, { color, type: offer.type, kilos: offer.kg, note: req.body?.note, amount: offer.amount });
     res.redirect('/admin/filament?sent=1');
   });
 
