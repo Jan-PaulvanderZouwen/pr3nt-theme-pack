@@ -459,7 +459,22 @@
       var kg = Math.max(1, Math.min(20, Math.round(Number(form.querySelector('[name="kilos"]').value) || 1)));
       var prices = shop[type] || {};
       var list = prices[color] || prices[''];
-      total.value = list && list[kg - 1] ? euro(list[kg - 1]) : '';
+      var amount = list && list[kg - 1] ? Number(list[kg - 1]) : 0;
+      total.value = amount ? euro(amount) : '';
+      var split = form.querySelector('.pay-split');
+      var note = split && split.querySelector('[data-pay-split]');
+      if (note) {
+        var saldo = Math.max(0, Number(split.getAttribute('data-available')) || 0);
+        if (!amount || amount <= saldo) {
+          note.textContent = 'Gaat van je volgende uitbetaling af.';
+          split.classList.remove('is-short');
+        } else {
+          var fromSaldo = Math.round(saldo * 100) / 100;
+          var rest = Math.round((amount - fromSaldo) * 100) / 100;
+          note.textContent = (fromSaldo > 0 ? euro(fromSaldo) + ' van je saldo, ' : 'Te weinig saldo. ') + euro(rest) + ' betaal je daarna via iDEAL (Mollie).';
+          split.classList.add('is-short');
+        }
+      }
     }
     form.addEventListener('input', update);
     form.addEventListener('change', update);

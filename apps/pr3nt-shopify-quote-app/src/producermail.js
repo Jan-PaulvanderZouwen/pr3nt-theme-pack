@@ -27,7 +27,7 @@ function mailer() {
 }
 
 // Eén huisstijl voor alle producentmails: crème achtergrond, witte kaart, één duidelijke knop.
-export function producerMailHtml({ eyebrow = 'Pr3nt producenten', title, intro = '', rows = [], button, after = '' }) {
+export function producerMailHtml({ eyebrow = 'Pr3nt producenten', title, intro = '', rows = [], button, after = '', footer = '' }) {
   const table = rows.length ? `<table role="presentation" style="width:100%;border-collapse:collapse;margin:16px 0">${rows.map(([left, right, sub]) => `<tr><td style="padding:10px 0;border-top:1px solid #eee7dd;vertical-align:top"><strong>${e(left)}</strong>${sub ? `<br><span style="color:#5b6470;font-size:13px">${e(sub)}</span>` : ''}</td><td style="padding:10px 0;border-top:1px solid #eee7dd;text-align:right;vertical-align:top;white-space:nowrap;font-weight:600">${e(right || '')}</td></tr>`).join('')}</table>` : '';
   const cta = button ? `<p style="margin:24px 0 8px"><a href="${e(button.href)}" style="display:inline-block;background:#101820;color:#fff;text-decoration:none;padding:13px 20px;border-radius:12px;font-weight:600">${e(button.text)}</a></p>` : '';
   return `<div style="margin:0;padding:0;background:#F7F4EF;font-family:Inter,Arial,sans-serif;color:#101820"><div style="max-width:560px;margin:0 auto;padding:28px 16px"><div style="background:#fff;border-radius:20px;padding:28px;border:1px solid #e9e4dc">
@@ -35,7 +35,7 @@ export function producerMailHtml({ eyebrow = 'Pr3nt producenten', title, intro =
 <h1 style="font-size:23px;line-height:1.25;margin:0 0 12px">${e(title)}</h1>
 ${intro ? `<p style="line-height:1.6;margin:0">${intro}</p>` : ''}${table}${cta}
 ${after ? `<p style="line-height:1.6;color:#5b6470;font-size:14px;margin:16px 0 0">${after}</p>` : ''}
-</div><p style="text-align:center;color:#8a8f96;font-size:12px;margin:14px 0 0">Je krijgt deze mail omdat je producent bent bij Pr3nt. Meldingen over nieuwe orders zet je uit bij Vergoeding op ${e(baseUrl().replace(/^https?:\/\//, ''))}.</p></div></div>`;
+</div><p style="text-align:center;color:#8a8f96;font-size:12px;margin:14px 0 0">${footer ? e(footer) : `Je krijgt deze mail omdat je producent bent bij Pr3nt. Meldingen over nieuwe orders zet je uit bij Vergoeding op ${e(baseUrl().replace(/^https?:\/\//, ''))}.`}</p></div></div>`;
 }
 
 async function send(to, subject, html) {
@@ -62,6 +62,19 @@ const orderLink = (quote) => `${baseUrl()}/admin/work/orders/${encodeURIComponen
 async function feeOf(quote) { const { producerFee } = await import('./producers.js'); return producerFee(quote); }
 
 // ---------- Losse meldingen ----------
+
+// Aan Pr3nt zelf: een producent wil filament. Met directe link naar de juiste kleur in de Bambu Lab-winkel en het afleveradres.
+export async function notifyFilamentOrder(charge = {}) {
+  const to = process.env.FILAMENT_MAIL_TO || process.env.MAIL_TO || 'bestellingen@pr3nt.nl';
+  const address = charge.address ? [charge.address.name, charge.address.street, `${charge.address.postalCode || ''} ${charge.address.city || ''}`.trim(), charge.address.country].filter(Boolean).join(', ') : 'Nog geen adres';
+  const rows = [
+    [charge.label || 'Filament', euroText(charge.amount), charge.paidOnline ? `${euroText(charge.paidOnline)} betaald via Mollie, rest van het saldo` : 'Gaat van het saldo af'],
+    ['Producent', charge.name || charge.producer || ''],
+    ['Afleveradres', address],
+  ];
+  const html = producerMailHtml({ eyebrow: 'Filament bestellen', title: `${charge.name || 'Een producent'} wil filament`, intro: 'Bestel het bij Bambu Lab op het adres hieronder en zet de aanvraag daarna op Verstuurd bij Uitbetalen.', rows, button: charge.bambuUrl ? { href: charge.bambuUrl, text: 'Open bij Bambu Lab' } : { href: `${baseUrl()}/admin/uitbetalen`, text: 'Naar Uitbetalen' }, after: charge.bambuUrl ? `Of bekijk alle aanvragen bij <a href="${e(`${baseUrl()}/admin/uitbetalen`)}">Uitbetalen</a>.` : '', footer: 'Melding van app.pr3nt.nl voor de beheerder.' });
+  return send(to, `Filament bestellen: ${charge.label || ''} voor ${charge.name || ''}`.trim(), html);
+}
 
 export async function notifyProducerAccepted(username, quote) {
   const account = await producerAccount(username);
