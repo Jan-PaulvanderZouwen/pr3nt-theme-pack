@@ -35,10 +35,14 @@ export function pricesFromProductGroup(type, group = {}, { spool = false } = {})
     if (!color || !(price > 0)) continue;
     const isSpool = /spoel|spool/i.test(kind);
     const entry = byColor.get(color) || {};
-    if (isSpool) entry.spool = Math.min(entry.spool || Infinity, price); else entry.refill = Math.min(entry.refill || Infinity, price);
+    const url = String(variant?.offers?.url || '');
+    if (isSpool) { if (!(entry.spool <= price)) { entry.spool = price; entry.spoolUrl = url; } } else if (!(entry.refill <= price)) { entry.refill = price; entry.refillUrl = url; }
     byColor.set(color, entry);
   }
-  return [...byColor.entries()].map(([color, entry]) => ({ type, color, price: spool ? (entry.spool || entry.refill) : (entry.refill || entry.spool) }));
+  return [...byColor.entries()].map(([color, entry]) => {
+    const useSpool = spool ? Boolean(entry.spool) : !entry.refill;
+    return { type, color, price: useSpool ? entry.spool : entry.refill, url: useSpool ? entry.spoolUrl : entry.refillUrl };
+  });
 }
 
 export function productGroupFromHtml(html = '') {

@@ -346,3 +346,10 @@ h3 { font-size: 14px; }
 .request-text { margin: 0 0 10px; white-space: pre-line; }
 .request-notes { margin: 0 0 10px; padding-left: 18px; font-size: 13px; }
 .next .btn-warn { background: var(--orange); border-color: var(--orange); color: #2B1300; }
+
+/* Filament bestellen: saldo en adres */
+.pay-split{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:var(--bs-light,#f6f6f4);border:1px solid rgba(0,0,0,.06)}
+.pay-split.is-short{background:#fff4e5;border-color:#f3c98b}
+.pay-split.is-short [data-pay-split]{color:#8a4b00}
+.address-step{border:1px dashed #f3c98b;border-radius:10px;padding:10px 12px;margin:0}
+.address-step legend{font-size:.9rem;font-weight:600;float:none;width:auto;padding:0 4px;margin:0}

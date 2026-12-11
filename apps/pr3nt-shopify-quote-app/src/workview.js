@@ -15,7 +15,7 @@ import { sendCustomerMail } from './statusmails.js';
 import { sameUser, phaseOf, inProduction, canSee, isMine, producerFee, blockedReason, contactRule, producerConversation, offeredTo } from './producers.js';
 import { claimOrder } from './claims.js';
 import { notifyProducerAccepted } from './producermail.js';
-import { readPayouts, balanceOf, isEarned, feeLine } from './payouts.js';
+import { readPayouts, balanceOf, isEarned, feeLine, availableFor } from './payouts.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
 import { stockRows, workerLabel, optionList, filamentCheck, readFilament, orderGrams, shopQuote, shopColors } from './filament.js';
 import { humanize } from './sitecontent.js';
@@ -199,7 +199,7 @@ function optionSelect(name, label, values, { required = true, allowNew = true, n
   return `<div class="field" data-option-field><label for="f-${name}-{{id}}"><span>${label}</span></label><select class="form-select" id="f-${name}-{{id}}" name="${name}" ${required ? 'required' : ''} data-option-select>${options}${add}</select>${extra}</div>`;
 }
 
-function filamentPage({ context, user, saved, charges = [], flash: flashText = '' }) {
+function filamentPage({ context, user, saved, charges = [], flash: flashText = '', account = null, saldo = 0 }) {
   const { filament, quotes, settings } = context;
   const admin = isAdmin(user);
   const producer = isProducer(user);
@@ -239,10 +239,16 @@ function filamentPage({ context, user, saved, charges = [], flash: flashText = '
   const shopRows = shop.items.map((item) => `<div class="form-grid"><label class="field"><span>Materiaal</span><input class="form-control" name="shopType" value="${e(item.type)}" maxlength="60"></label><label class="field"><span>Bambu Lab-prijs per spoel (€) <small>(als een kleur geen eigen prijs heeft)</small></span><input class="form-control" name="shopPrice" value="${e(String(item.price).replace('.', ','))}" inputmode="decimal"></label><label class="field span-2"><span>Prijs per kleur <small>(één per regel, bijv. "Blauw 24,99")</small></span><textarea class="form-control" name="shopColors" rows="3">${e(colorText(item.type))}</textarea></label></div>`).join('');
   const fetched = shop.fetchedAt ? `Laatst opgehaald bij Bambu Lab: ${new Date(shop.fetchedAt).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', dateStyle: 'medium', timeStyle: 'short' })}.` : 'Nog niet opgehaald bij Bambu Lab.';
   const shopDialog = admin ? dialog('dlg-shop', 'Prijzen filament via Pr3nt', '/admin/filament/prijzen', `<div class="btn-row"><button class="btn" type="submit" formaction="/admin/filament/prijzen/ophalen" formnovalidate>Prijzen ophalen bij Bambu Lab</button><span class="muted small">${e(fetched)}</span></div>${shopRows}<div class="form-grid"><label class="field"><span>Nieuw materiaal <small>(optioneel)</small></span><input class="form-control" name="shopType" maxlength="60"></label><label class="field"><span>Prijs per spoel (€)</span><input class="form-control" name="shopPrice" inputmode="decimal"></label><input type="hidden" name="shopColors" value=""></div><div class="form-grid"><label class="field"><span>Verzendkosten Bambu Lab (€)</span><input class="form-control" name="shopShipping" value="${e(String(shop.shipping).replace('.', ','))}" inputmode="decimal"></label><label class="field"><span>Gratis verzending vanaf (€, 0 = nooit)</span><input class="form-control" name="shopFreeFrom" value="${e(String(shop.freeFrom).replace('.', ','))}" inputmode="decimal"></label><label class="field"><span>Marge (%)</span><input class="form-control" name="shopMargin" value="${e(String(shop.margin).replace('.', ','))}" inputmode="decimal"></label></div><label class="check"><input type="checkbox" name="shopSpool" value="on" ${shop.spool ? 'checked' : ''}><span>Met spoel rekenen <small class="muted">(anders de navulling; niet elke kleur heeft een spoel)</small></span></label><p class="muted small">Ophalen zet per kleur de 1 kg-prijs van de Bambu Lab-webshop hier neer. Je kunt alles daarna nog aanpassen. Producenten zien alleen het totaal.</p>`, 'Prijzen opslaan') : '';
+  // Betalen: eerst van het saldo; is dat te weinig, dan het verschil via Mollie (iDEAL). Live bijgewerkt in admin.js.
+  const payBlock = producer ? `<div class="pay-split" data-available="${e(String(saldo))}"><span>Je saldo: <strong>${e(euro(saldo))}</strong></span><small class="muted" data-pay-split>Gaat van je volgende uitbetaling af.</small></div>` : '';
+  const addressOk = Boolean(account && String(account.street || '').trim() && String(account.postalCode || '').trim() && String(account.city || '').trim());
+  const addressBlock = !producer ? '' : addressOk
+    ? `<p class="muted small">Bezorgen op: ${e([account.street, `${account.postalCode} ${account.city}`].join(', '))} · <a href="/admin/work/account#adres">wijzigen</a></p>`
+    : `<fieldset class="address-step"><legend>Stap 2: waar mogen we het heen sturen?</legend><div class="form-grid"><label class="field span-2"><span>Straat en huisnummer</span><input class="form-control" name="street" required maxlength="160" autocomplete="street-address"></label><label class="field"><span>Postcode</span><input class="form-control" name="postalCode" required maxlength="12" autocomplete="postal-code"></label><label class="field"><span>Plaats</span><input class="form-control" name="city" required maxlength="80" autocomplete="address-level2"></label></div><p class="muted small">We bewaren dit bij je account, dan hoeft het de volgende keer niet meer.</p></fieldset>`;
   const dialogs = [
     dialog('dlg-use', 'Verbruik registreren', '/admin/filament/use', `${ownerField(me)}${filamentFields('Verbruikt (gram)')}${orderField}`, 'Verbruik opslaan'),
     producer
-      ? dialog('dlg-request', 'Filament bij Pr3nt bestellen', '/admin/work/filament', `${buyFields}<label class="field"><span>Opmerking <small>(optioneel)</small></span><input class="form-control" name="note" maxlength="300" placeholder="Bijv. voor een grote order"></label><p class="muted small">Gaat van je volgende uitbetaling af. Zodra Pr3nt het verstuurt, staat het vanzelf in je voorraad.</p>`, 'Bestellen')
+      ? dialog('dlg-request', 'Filament bij Pr3nt bestellen', '/admin/work/filament', `${buyFields}<label class="field"><span>Opmerking <small>(optioneel)</small></span><input class="form-control" name="note" maxlength="300" placeholder="Bijv. voor een grote order"></label>${payBlock}${addressBlock}`, 'Bestellen')
       : dialog('dlg-request', 'Filament aanvragen', '/admin/filament/request', `${filamentFields()}<label class="field"><span>Opmerking <small>(optioneel)</small></span><textarea class="form-control" name="note" placeholder="Bijv. voor de order van volgende week"></textarea></label>`, 'Aanvragen'),
     admin || producer ? dialog('dlg-delivery', producer ? 'Voorraad toevoegen' : 'Levering registreren', '/admin/filament/delivery', `${admin ? ownerField() : `${ownerField()}<p class="muted small">Zelf filament gekocht? Zet het hier op je voorraad, dan klopt de check bij nieuwe orders.</p>`}${filamentFields(producer ? 'Hoeveel gram' : 'Geleverd (gram)')}<label class="field"><span>Referentie <small>(optioneel)</small></span><input class="form-control" name="reference" placeholder="Bestelnummer of factuur"></label>`, producer ? 'Op voorraad zetten' : 'Levering opslaan') : '',
     shopDialog,
@@ -263,10 +269,12 @@ function filamentPage({ context, user, saved, charges = [], flash: flashText = '
   const tone = { aangevraagd: 'wait', besteld: 'act', geleverd: 'ok', verstuurd: 'ok', afgewezen: '' };
   let requests;
   if (producer) {
-    const mine = charges.filter((charge) => charge.producer === user.username).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-    const chargeRow = (charge) => `<li class="request">${dot(charge.color)}<span><strong>${e(charge.label)}</strong><small>${e(euro(charge.amount))} · ${e(ago(charge.createdAt))}${charge.note ? ` · ${e(charge.note)}` : ''}</small></span><span class="pill ${tone[charge.status] || ''}">${e(humanize(charge.status || 'aangevraagd'))}</span></li>`;
+    const mine = charges.filter((charge) => sameUser(charge.producer, user.username) && !(charge.status === 'betalen' && charge.mollieStatus && ['canceled', 'expired', 'failed'].includes(charge.mollieStatus) && Date.now() - Date.parse(charge.createdAt) > 7 * 864e5)).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const chargeRow = (charge) => charge.status === 'betalen'
+      ? `<li class="request">${dot(charge.color)}<span><strong>${e(charge.label)}</strong><small>Nog ${e(euro(charge.toPay))} te betalen · ${e(ago(charge.createdAt))}</small></span><a class="btn btn-primary" href="/admin/work/filament/${encodeURIComponent(charge.id)}/betalen">Betalen</a></li>`
+      : `<li class="request">${dot(charge.color)}<span><strong>${e(charge.label)}</strong><small>${e(euro(charge.amount))}${charge.paidOnline ? ` (waarvan ${e(euro(charge.paidOnline))} betaald)` : ''} · ${e(ago(charge.createdAt))}${charge.note ? ` · ${e(charge.note)}` : ''}</small></span><span class="pill ${tone[charge.status] || ''}">${e(humanize(charge.status || 'aangevraagd'))}</span></li>`;
     const openCount = mine.filter((charge) => charge.status === 'aangevraagd').length;
-    requests = `<section class="panel"><div class="panel-head"><h2>Besteld bij Pr3nt</h2><span class="muted small">${openCount} open</span></div><div class="panel-body">${mine.length ? `<ul class="request-list">${mine.slice(0, 15).map(chargeRow).join('')}</ul>` : '<p class="empty">Nog niks besteld.</p>'}<p class="muted small">Wordt verrekend met je uitbetaling.</p></div></section>`;
+    requests = `<section class="panel"><div class="panel-head"><h2>Besteld bij Pr3nt</h2><span class="muted small">${openCount} open</span></div><div class="panel-body">${mine.length ? `<ul class="request-list">${mine.slice(0, 15).map(chargeRow).join('')}</ul>` : '<p class="empty">Nog niks besteld.</p>'}<p class="muted small">Wordt verrekend met je uitbetaling; een tekort betaal je via iDEAL.</p></div></section>`;
   } else {
     const visibleRequests = filament.requests.filter((request) => admin || request.worker === user.username);
     const open = visibleRequests.filter((request) => !['geleverd', 'afgewezen'].includes(request.status));
@@ -505,13 +513,20 @@ export function registerWorkViewRoutes(app) {
   app.get('/admin/filament', teamOnly, async (req, res) => {
     const user = req.internalUser;
     const context = await adminContext(user);
-    const charges = isProducer(user) ? (await readPayouts()).charges || [] : [];
+    const payouts = isProducer(user) ? await readPayouts() : { charges: [], payouts: [] };
+    const charges = payouts.charges || [];
+    const account = isProducer(user) ? (context.settings.users || []).find((item) => sameUser(item.username, user.username)) || null : null;
+    const available = isProducer(user) ? availableFor(user.username, context.quotes, payouts) : 0;
     const fetched = Number(req.query.bambu);
     const flash = req.query.sent === '1' ? 'Besteld. Je ziet hier wanneer Pr3nt het verstuurt; dan staat het ook in je voorraad.'
+      : req.query.betaald ? 'Bedankt voor je betaling. Zodra Mollie hem bevestigt, gaat je bestelling naar Pr3nt.'
+      : req.query.mollie === '0' ? 'Betalen via Mollie lukt nu even niet. Je bestelling staat klaar; probeer het later opnieuw met de knop Betalen.'
+      : req.query.adres === '0' ? 'Vul eerst je afleveradres in, dan kun je bestellen.'
+      : req.query.adres === '1' ? 'Adres opgeslagen.'
       : req.query.bambu === undefined || !isAdmin(user) ? ''
       : fetched > 0 ? `${fetched} kleurprijzen opgehaald bij Bambu Lab.${req.query.mist ? ` Niet gevonden: ${String(req.query.mist).slice(0, 120)}. Vul die zelf in bij Prijzen.` : ''}`
       : `Ophalen bij Bambu Lab lukte niet (${String(req.query.fout || '').slice(0, 120)}). Je ingevulde prijzen blijven staan; pas ze aan bij Prijzen.`;
-    res.send(filamentPage({ context, user, saved: req.query.saved === '1', charges, flash }));
+    res.send(filamentPage({ context, user, saved: req.query.saved === '1', charges, flash, account, saldo: available }));
   });
 
   app.get(['/admin/work/options', '/admin/users'], admin, async (req, res) => {

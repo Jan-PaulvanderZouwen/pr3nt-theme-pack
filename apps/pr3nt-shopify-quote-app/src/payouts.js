@@ -79,7 +79,8 @@ function paidOutIds(data) {
 export function balanceOf(username, quotes = [], data = { payouts: [], charges: [] }) {
   const used = paidOutIds(data);
   const orders = quotes.filter((quote) => sameProducer(quote.producer, username) && isEarned(quote) && !used.orders.has(quote.id)).map(feeLine).sort((a, b) => a.shippedAt.localeCompare(b.shippedAt));
-  const charges = data.charges.filter((charge) => charge.producer === username && charge.status === 'verstuurd' && !used.charges.has(charge.id)).map((charge) => ({ id: charge.id, label: charge.label, amount: round(charge.amount) }));
+  // Wat al via Mollie is betaald (paidOnline), gaat niet nog eens van de uitbetaling af.
+  const charges = data.charges.filter((charge) => sameProducer(charge.producer, username) && charge.status === 'verstuurd' && !used.charges.has(charge.id)).map((charge) => ({ id: charge.id, label: charge.label, amount: fromBalance(charge) })).filter((charge) => charge.amount > 0);
   const ordersTotal = round(orders.reduce((sum, order) => sum + order.total, 0));
   const chargesTotal = round(charges.reduce((sum, charge) => sum + charge.amount, 0));
   const making = quotes.filter((quote) => sameProducer(quote.producer, username) && !quote.archivedAt && ['paid', 'print_queue', 'ready_to_ship'].includes(quote.status));
@@ -152,11 +153,26 @@ export async function cancelPayout(id) {
 
 export function filamentPricePerKg() { const value = money(process.env.PRODUCER_FILAMENT_PRICE_KG); return value > 0 ? value : 22.5; }
 
-export async function requestFilament(account, { color, type, kilos, note, amount: fixed }) {
+// Deel van een filamentbestelling dat van het saldo afgaat (de rest is via Mollie betaald).
+export function fromBalance(charge = {}) { return round(Math.max(0, money(charge.amount) - money(charge.paidOnline))); }
+
+// Wat een producent nu nog van zijn saldo kan besteden: open saldo min bestellingen die nog verrekend moeten worden.
+export function availableFor(username, quotes = [], data = { payouts: [], charges: [] }) {
+  const balance = balanceOf(username, quotes, data);
+  const pending = data.charges.filter((charge) => sameProducer(charge.producer, username) && charge.status === 'aangevraagd').reduce((sum, charge) => sum + fromBalance(charge), 0);
+  return round(Math.max(0, balance.total - pending));
+}
+
+export async function requestFilament(account, { color, type, kilos, note, amount: fixed, toPay = 0, address = null, url = '' }) {
   const kg = Math.max(1, Math.min(20, Math.round(money(kilos) || 1)));
   // Bedrag komt van de filamentprijzen (Bambu Lab + verzending + marge); zonder bedrag de oude vaste kiloprijs.
   const amount = fixed > 0 ? round(fixed) : round(kg * filamentPricePerKg());
   const charge = { id: randomUUID(), producer: account.username, name: account.name || account.username, kind: 'filament', color: clean(color, 60), type: clean(type, 30), kilos: kg, note: clean(note, 300), amount, label: `Filament ${clean(type, 30)} ${clean(color, 60)} · ${kg} kg`.replace(/\s+/g, ' '), status: 'aangevraagd', createdAt: new Date().toISOString() };
+  // Te weinig saldo: het verschil betaalt de producent eerst via Mollie; tot dan staat de bestelling op 'betalen'.
+  const online = round(Math.min(amount, Math.max(0, money(toPay))));
+  if (online > 0) { charge.status = 'betalen'; charge.toPay = online; }
+  if (address) charge.address = address;
+  if (/^https:\/\/eu\.store\.bambulab\.com\//.test(String(url))) charge.bambuUrl = String(url).slice(0, 300);
   await updatePayouts((data) => { data.charges.push(charge); });
   return charge;
 }
@@ -171,6 +187,27 @@ export async function setChargeStatus(id, status) {
     charge.status = status;
     charge.updatedAt = new Date().toISOString();
     return charge;
+  });
+}
+
+export async function setChargePayment(id, paymentId) {
+  return updatePayouts((data) => { const charge = data.charges.find((item) => item.id === id); if (charge) { charge.molliePaymentId = paymentId; charge.updatedAt = new Date().toISOString(); } return charge; });
+}
+
+// Mollie meldt een betaling voor een filamentbestelling. Betaald: de bestelling gaat door naar Pr3nt.
+export async function applyChargePayment(id, payment = {}) {
+  return updatePayouts((data) => {
+    const charge = data.charges.find((item) => item.id === id);
+    if (!charge) return null;
+    charge.mollieStatus = String(payment.status || '');
+    if (payment.status === 'paid' && charge.status === 'betalen') {
+      charge.status = 'aangevraagd';
+      charge.paidOnline = round(money(payment.amount?.value) || charge.toPay);
+      charge.paidAt = new Date().toISOString();
+      charge.justPaid = true;
+    }
+    charge.updatedAt = new Date().toISOString();
+    return { ...charge };
   });
 }
 
