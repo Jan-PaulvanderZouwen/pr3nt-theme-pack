@@ -436,8 +436,8 @@
     function update() {
       var type = form.querySelector('[name="type"]').value;
       var kg = Math.max(1, Math.min(20, Math.round(Number(form.querySelector('[name="kilos"]').value) || 1)));
-      var item = (shop.items || []).filter(function (entry) { return entry.type === type; })[0];
-      total.value = item ? euro((kg * item.price + shop.shipping) * (1 + shop.margin / 100)) : '';
+      var list = shop[type];
+      total.value = list && list[kg - 1] ? euro(list[kg - 1]) : '';
     }
     form.addEventListener('input', update);
     form.addEventListener('change', update);
