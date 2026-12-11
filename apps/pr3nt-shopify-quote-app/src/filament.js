@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { sessionSecret } from './sessionsecret.js';
+import { fetchBambuPrices } from './bambuprices.js';
 import { sessionUser as teamSessionUser, isTeam, isProducer, readSettings as readTeamSettings } from './myparcel.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -76,19 +77,31 @@ export function stockRows(data, quotes, settings, user) { const delivered = new 
 // Bambu Lab EU rekent voor filament € 5 verzending onder € 55 en niets daarboven (shipping policy; NL-rij niet ingevuld, buurlanden wel).
 export const shopDefaults = { items: [{ type: 'PLA Matte', price: 24.99 }, { type: 'PLA', price: 24.99 }, { type: 'PETG', price: 24.99 }], shipping: 5, freeFrom: 55, margin: 10 };
 function euroNumber(value, fallback) { if (value === undefined || value === null || String(value).trim() === '') return fallback; const number = Number(String(value ?? '').replace(',', '.')); return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : fallback; }
+// Per kleur kan een eigen prijs gelden (uit de Bambu Lab-webshop of zelf ingevuld); anders de prijs van het materiaal.
 export function shopOf(raw = {}) {
   const items = Array.isArray(raw?.items) && raw.items.length ? raw.items.map((item) => ({ type: clean(item.type, 60), price: euroNumber(item.price, 0) })).filter((item) => item.type && item.price > 0) : shopDefaults.items;
-  return { items: items.length ? items : shopDefaults.items, shipping: euroNumber(raw?.shipping, shopDefaults.shipping), freeFrom: euroNumber(raw?.freeFrom, shopDefaults.freeFrom), margin: euroNumber(raw?.margin, shopDefaults.margin) };
+  const colors = Array.isArray(raw?.colors) ? raw.colors.map((item) => ({ type: clean(item.type, 60), color: clean(item.color, 60), price: euroNumber(item.price, 0) })).filter((item) => item.type && item.color && item.price > 0) : [];
+  return { items: items.length ? items : shopDefaults.items, colors, shipping: euroNumber(raw?.shipping, shopDefaults.shipping), freeFrom: euroNumber(raw?.freeFrom, shopDefaults.freeFrom), margin: euroNumber(raw?.margin, shopDefaults.margin), fetchedAt: clean(raw?.fetchedAt, 40) };
 }
-export function shopQuote(shop, type, kilos) {
+export function shopColors(shop, type) { return shop.colors.filter((entry) => normalizeOption(entry.type) === normalizeOption(type)); }
+// 'Kleur 24,99' per regel, zoals in het prijzenvenster.
+export function parseColorLines(type, text = '') {
+  return String(text || '').split(/\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const match = line.match(/^(.*?)[\s:=;€]+(\d+(?:[.,]\d{1,2})?)\s*$/);
+    return match ? { type, color: clean(match[1].replace(/[\s:=;€-]+$/, ''), 60), price: euroNumber(match[2], 0) } : null;
+  }).filter((item) => item && item.color && item.price > 0);
+}
+export function shopQuote(shop, type, kilos, color = '') {
   const item = shop.items.find((entry) => normalizeOption(entry.type) === normalizeOption(type));
   if (!item) return null;
+  const own = color ? shopColors(shop, item.type).find((entry) => normalizeOption(entry.color) === normalizeOption(color)) : null;
+  const price = own?.price || item.price;
   const kg = Math.max(1, Math.min(20, Math.round(Number(kilos) || 1)));
-  const goods = kg * item.price;
+  const goods = kg * price;
   const shipping = shop.freeFrom > 0 && goods >= shop.freeFrom ? 0 : shop.shipping;
   const base = goods + shipping;
   const amount = Math.round(base * (1 + shop.margin / 100) * 100) / 100;
-  return { type: item.type, kg, price: item.price, shipping, margin: shop.margin, amount };
+  return { type: item.type, kg, price, shipping, margin: shop.margin, amount };
 }
 
 // ---------- Kan ik deze order printen? ----------
@@ -167,7 +180,21 @@ export function registerFilamentRoutes(app) {
   app.post('/admin/filament/use', requireTeam, async (req, res) => { const data = await readFilament(); const color = pickOption(data, req.body, 'color'); const type = pickOption(data, req.body, 'type', { allowNew: isAdmin(req.internalUser) }); if (!color || !type || !grams(req.body.grams)) return res.redirect('/admin/filament'); data.usage.unshift({ id: randomUUID(), worker: ownerOf(req), color, type, grams: grams(req.body.grams), supplier: pickOption(data, req.body, 'supplier'), orderId: await ownOrderId(req), createdAt: new Date().toISOString(), createdBy: req.internalUser.imp?.username || req.internalUser.username }); await writeFilament(data); res.redirect(back(req)); });
   // Levering of eigen voorraad: de admin voor iedereen, een producent voor zichzelf (eigen gekochte spoelen).
   app.post('/admin/filament/delivery', requireTeam, async (req, res) => { if (!isAdmin(req.internalUser) && !isProducer(req.internalUser)) return res.status(403).send('Geen toegang'); const data = await readFilament(); const color = pickOption(data, req.body, 'color'); const type = pickOption(data, req.body, 'type', { allowNew: isAdmin(req.internalUser) }); if (!color || !type || !grams(req.body.grams)) return res.redirect('/admin/filament'); data.deliveries.unshift({ id: randomUUID(), worker: ownerOf(req), color, type, grams: grams(req.body.grams), supplier: pickOption(data, req.body, 'supplier'), reference: clean(req.body.reference, 160), createdAt: new Date().toISOString(), createdBy: req.internalUser.imp?.username || req.internalUser.username }); await writeFilament(data); res.redirect(back(req)); });
-  app.post('/admin/filament/prijzen', requireTeam, async (req, res) => { if (!isAdmin(req.internalUser)) return res.status(403).send('Geen toegang'); const data = await readFilament(); const types = [].concat(req.body.shopType || []); const prices = [].concat(req.body.shopPrice || []); data.shop = shopOf({ items: types.map((type, index) => ({ type, price: prices[index] })), shipping: req.body.shopShipping, freeFrom: req.body.shopFreeFrom, margin: req.body.shopMargin }); await writeFilament(data); res.redirect(back(req)); });
+  app.post('/admin/filament/prijzen', requireTeam, async (req, res) => { if (!isAdmin(req.internalUser)) return res.status(403).send('Geen toegang'); const data = await readFilament(); const types = [].concat(req.body.shopType || []); const prices = [].concat(req.body.shopPrice || []); const items = types.map((type, index) => ({ type, price: prices[index] })); const colorTexts = [].concat(req.body.shopColors || []); const colors = types.flatMap((type, index) => parseColorLines(clean(type, 60), colorTexts[index] || '')); data.shop = shopOf({ items, colors, shipping: req.body.shopShipping, freeFrom: req.body.shopFreeFrom, margin: req.body.shopMargin, fetchedAt: data.shop?.fetchedAt }); await writeFilament(data); res.redirect(back(req)); });
+  // Prijzen per kleur ophalen bij de Bambu Lab-webshop. Lukt dat niet, dan blijven de ingevulde prijzen staan.
+  app.post('/admin/filament/prijzen/ophalen', requireTeam, async (req, res) => {
+    if (!isAdmin(req.internalUser)) return res.status(403).send('Geen toegang');
+    const data = await readFilament();
+    const result = await fetchBambuPrices(data.shop.items.map((item) => item.type));
+    if (result.colors.length) {
+      const fetchedTypes = new Set(result.colors.map((item) => normalizeOption(item.type)));
+      const items = data.shop.items.map((item) => { const list = result.colors.filter((entry) => normalizeOption(entry.type) === normalizeOption(item.type)); return list.length ? { ...item, price: Math.min(...list.map((entry) => entry.price)) } : item; });
+      data.shop = shopOf({ ...data.shop, items, colors: [...data.shop.colors.filter((entry) => !fetchedTypes.has(normalizeOption(entry.type))), ...result.colors], fetchedAt: new Date().toISOString() });
+      await writeFilament(data);
+    }
+    const query = result.colors.length ? `bambu=${result.colors.length}${result.failed.length ? `&mist=${encodeURIComponent(result.failed.join(', '))}` : ''}` : `bambu=0&fout=${encodeURIComponent(result.error || 'geen prijzen gevonden')}`;
+    res.redirect(`/admin/filament?${query}`);
+  });
   app.post('/admin/filament/request/:id/status', requireAdmin, async (req, res) => { const data = await readFilament(); const request = data.requests.find((item) => item.id === req.params.id); if (request) { const allowed = new Set(['aangevraagd', 'besteld', 'geleverd', 'afgewezen']); if (allowed.has(req.body.status)) request.status = req.body.status; request.updatedAt = new Date().toISOString(); request.updatedBy = req.internalUser.username; if (request.status === 'geleverd' && req.body.registerDelivery === '1' && !request.deliveryId) { request.deliveryId = randomUUID(); data.deliveries.unshift({ id: request.deliveryId, worker: clean(request.worker || 'admin', 80).toLowerCase(), color: clean(request.color, 120), type: clean(request.type, 80), grams: grams(request.grams), supplier: clean(request.supplier || '', 120), reference: `Aanvraag ${request.id.slice(0, 8)}`, createdAt: request.updatedAt, createdBy: req.internalUser.username }); } } await writeFilament(data); res.redirect('/admin/filament?saved=1'); });
 }
 

@@ -436,10 +436,29 @@
     try { shop = JSON.parse(grid.getAttribute('data-shop')); } catch (error) { return; }
     var form = grid.closest('form');
     var total = grid.querySelector('[data-shop-total]');
-    function update() {
+    var colorSelect = form.querySelector('[data-shop-color]');
+    // Alleen de kleuren die Bambu Lab in dit materiaal verkoopt (als we die kennen).
+    function filterColors() {
+      if (!colorSelect) return;
       var type = form.querySelector('[name="type"]').value;
+      var known = Array.prototype.some.call(colorSelect.options, function (option) { return (option.getAttribute('data-for') || '').split('|').indexOf(type) > -1; });
+      Array.prototype.forEach.call(colorSelect.options, function (option) {
+        var fits = !known || (option.getAttribute('data-for') || '').split('|').indexOf(type) > -1;
+        option.hidden = !fits;
+        option.disabled = !fits;
+      });
+      if (colorSelect.selectedOptions[0] && colorSelect.selectedOptions[0].disabled) {
+        var first = Array.prototype.filter.call(colorSelect.options, function (option) { return !option.disabled; })[0];
+        if (first) colorSelect.value = first.value;
+      }
+    }
+    function update() {
+      filterColors();
+      var type = form.querySelector('[name="type"]').value;
+      var color = colorSelect ? colorSelect.value : '';
       var kg = Math.max(1, Math.min(20, Math.round(Number(form.querySelector('[name="kilos"]').value) || 1)));
-      var list = shop[type];
+      var prices = shop[type] || {};
+      var list = prices[color] || prices[''];
       total.value = list && list[kg - 1] ? euro(list[kg - 1]) : '';
     }
     form.addEventListener('input', update);
