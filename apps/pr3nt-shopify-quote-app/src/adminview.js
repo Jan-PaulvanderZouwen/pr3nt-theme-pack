@@ -182,14 +182,20 @@ function quoteEditor(quote, settings = {}) {
   return `<section class="panel" id="offerte" aria-labelledby="quote-title"><div class="panel-head"><h2 id="quote-title">Offerte</h2>${sent}</div><div class="panel-body">${locked}<div class="qlines" data-lines><div class="qline qline-head" aria-hidden="true"><span>Omschrijving</span><span>Aantal</span><span>Prijs excl.</span><span class="r">Totaal</span><span></span></div>${rows}</div>${packagePicker(quote, settings)}<template id="qline-template">${lineRow({})}</template><div class="qline-tools"><div class="btn-row"><button class="btn" type="button" data-add-line>+ Regel</button><button class="btn btn-quiet" type="button" data-template-lines data-template='${e(JSON.stringify(quoteTemplate))}'>Standaardofferte laden</button></div><dl class="totals" data-vat="${vatRatePercent()}"><dt>Subtotaal excl. btw</dt><dd class="num" data-sum="sub">${euro(quoteSubtotalExVat(quote))}</dd><dt>Btw ${vatRatePercent().toLocaleString('nl-NL', { maximumFractionDigits: 2 })}%</dt><dd class="num" data-sum="vat">${euro(quoteVatAmount(quote))}</dd><dt class="grand">Klant betaalt</dt><dd class="num grand" data-sum="total">${euro(quoteTotalInclVat(quote))}</dd></dl></div></div></section>`;
 }
 
-function messageList(quote) {
+function messageList(quote, settings = {}) {
   const messages = conversation(quote);
   if (!messages.length) return `<p class="empty">Nog geen berichten. Stuur ${e(firstName(quote))} gerust een berichtje.</p>`;
   return messages.map((message) => {
     if (isSystemMessage(message)) return `<div class="msg-sys"><span>${e(message.text)}</span><small>${e(clockOrDate(message.createdAt))}</small></div>`;
     const mine = message.from !== 'klant';
-    return `<div class="msg${mine ? ' me' : ''}">${e(message.text)}<small>${mine ? (message.producer ? `pr3nt, via ${e(message.producer)}` : 'pr3nt') : e(firstName(quote))} · ${e(clockOrDate(message.createdAt))}</small></div>`;
+    return `<div class="msg${mine ? ' me' : ''}">${e(message.text)}<small>${mine ? (message.producer ? `<span title="De klant ziet alleen pr3nt. Dit bericht is via het portaal gestuurd, niet per mail.">pr3nt · geschreven door ${e(writerName(message.producer, settings))}</span>` : 'pr3nt') : e(firstName(quote))} · ${e(clockOrDate(message.createdAt))}</small></div>`;
   }).join('');
+}
+
+// Alleen jij ziet welke producent een bericht schreef; de klant ziet altijd pr3nt.
+function writerName(username, settings = {}) {
+  const account = (settings.users || []).find((item) => item.username === username);
+  return account?.name || String(username || '').split('@')[0] || 'producent';
 }
 
 function clockOrDate(value) {
@@ -198,9 +204,9 @@ function clockOrDate(value) {
   return date.toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-function messagesPanel(quote) {
+function messagesPanel(quote, settings = {}) {
   const waiting = waitsForReply(quote) ? '<span class="pill wait">Wacht op antwoord</span>' : '';
-  return `<section class="panel" id="gesprek" aria-labelledby="msg-title"><div class="panel-head"><h2 id="msg-title">Gesprek met ${e(firstName(quote))}</h2>${waiting}</div><div class="panel-body"><div class="thread" data-thread>${messageList(quote)}</div><label class="field"><span>Bericht aan ${e(firstName(quote))} <small>(verschijnt in het klantportaal)</small></span><textarea name="newMessage" form="quote-form" placeholder="Typ je bericht" data-autosize></textarea></label><div class="btn-row"><button class="btn btn-dark" type="submit" form="quote-form">Versturen</button><span class="muted small kbd-hint">of Ctrl + Enter</span></div></div></section>`;
+  return `<section class="panel" id="gesprek" aria-labelledby="msg-title"><div class="panel-head"><h2 id="msg-title">Gesprek met ${e(firstName(quote))}</h2>${waiting}</div><div class="panel-body"><div class="thread" data-thread>${messageList(quote, settings)}</div><label class="field"><span>Bericht aan ${e(firstName(quote))} <small>(verschijnt in het klantportaal)</small></span><textarea name="newMessage" form="quote-form" placeholder="Typ je bericht" data-autosize></textarea></label><div class="btn-row"><button class="btn btn-dark" type="submit" form="quote-form">Versturen</button><span class="muted small kbd-hint">of Ctrl + Enter</span></div></div></section>`;
 }
 
 function filesPanel(quote) {
@@ -346,7 +352,7 @@ function detailPage({ quote, quotes, settings, user, context, saved }) {
   const paid = isPaid(quote) ? '1' : '0';
   const sent = quote.quoteSentAt ? '1' : '0';
   const savebar = `<div class="savebar" data-savebar><span class="savebar-text" data-save-text>Alles is opgeslagen</span><span class="muted small kbd-hint">Ctrl + S</span><form id="quote-form" method="post" action="/admin/quotes/${encodeURIComponent(quote.id)}" data-dirty-form data-paid="${paid}" data-sent="${sent}"><button class="btn btn-primary" type="submit" data-save-label>Opslaan</button></form></div>`;
-  const main = `<div class="stack">${quoteEditor(quote, settings)}${messagesPanel(quote)}${filesPanel(quote)}</div>`;
+  const main = `<div class="stack">${quoteEditor(quote, settings)}${messagesPanel(quote, settings)}${filesPanel(quote)}</div>`;
   const side = `<div class="stack">${customerPanel(quote, quotes)}${requestPanel(quote)}${paymentPanel(quote)}${shippingPanel(quote)}${productionPanel(quote, settings)}${morePanel(quote)}</div>`;
   const body = `${savedNotice(quote, saved)}${head}<div class="detail-status">${statusBar(quote)}${nextStep(quote, settings)}</div><div class="detail-layout">${main}${side}</div>${savebar}`;
   return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body, scripts: viewerScript(quote) });
