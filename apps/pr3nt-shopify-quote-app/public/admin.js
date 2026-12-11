@@ -337,6 +337,8 @@
       field.value = values[name];
       var optionField = field.closest('[data-option-field]');
       if (optionField) syncOption(optionField);
+      // Laat de rest van het formulier (zoals de totaalprijs) meebewegen met de vooraf ingevulde waarde.
+      field.dispatchEvent(new Event('change', { bubbles: true }));
     });
     var grams = dialog.querySelector('[name="grams"]');
     if (grams) setTimeout(function () { grams.focus(); }, 30);
@@ -375,6 +377,7 @@
   }
   function syncOption(field) {
     var parts = optionParts(field);
+    if (!parts.input) return parts; // keuzelijst zonder 'Nieuwe optie' (bijv. materiaal voor producenten)
     var isNew = parts.select.value === '__new';
     parts.input.hidden = !isNew;
     parts.input.required = isNew;
