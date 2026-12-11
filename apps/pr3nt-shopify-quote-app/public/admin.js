@@ -427,6 +427,23 @@
     });
   });
 
+  // ---------- Filament via Pr3nt: totaalprijs live ----------
+  document.querySelectorAll('[data-shop]').forEach(function (grid) {
+    var shop = {};
+    try { shop = JSON.parse(grid.getAttribute('data-shop')); } catch (error) { return; }
+    var form = grid.closest('form');
+    var total = grid.querySelector('[data-shop-total]');
+    function update() {
+      var type = form.querySelector('[name="type"]').value;
+      var kg = Math.max(1, Math.min(20, Math.round(Number(form.querySelector('[name="kilos"]').value) || 1)));
+      var item = (shop.items || []).filter(function (entry) { return entry.type === type; })[0];
+      total.value = item ? euro((kg * item.price + shop.shipping) * (1 + shop.margin / 100)) : '';
+    }
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    update();
+  });
+
   // ---------- Instellingen: aantal printers ----------
   var countInput = document.querySelector('[data-printer-count]');
   var names = document.querySelector('[data-printer-names]');

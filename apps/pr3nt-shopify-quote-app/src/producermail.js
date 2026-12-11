@@ -48,7 +48,7 @@ async function send(to, subject, html) {
 async function producerAccount(username) {
   if (!username) return null;
   const settings = await readSettings();
-  const account = settings.users.find((user) => user.username === username);
+  const account = settings.users.find((user) => String(user.username).toLowerCase() === String(username || '').toLowerCase());
   return account && account.role === 'producer' ? account : null;
 }
 const addressOf = (account) => account?.email || (/@/.test(account?.username || '') ? account.username : '');

@@ -58,7 +58,9 @@ export function isEarned(quote = {}) {
   if (doneStatuses.has(quote.status)) return true;
   return quote.status === 'archived' && doneStatuses.has(quote.previousStatus);
 }
-export const earnedAt = (quote = {}) => String(quote.shippedAt || quote.deliveredAt || quote.updatedAt || quote.producerAcceptedAt || '');
+// Wanneer verdiend: bij verzenden. Ontbreekt die datum (oude orders), dan klaar gemeld of geaccepteerd, pas daarna de laatste wijziging.
+export const earnedAt = (quote = {}) => String(quote.shippedAt || quote.deliveredAt || quote.readyAt || quote.producerAcceptedAt || quote.updatedAt || '');
+export const sameProducer = (a = '', b = '') => Boolean(a) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 export const orderLabel = (quote = {}) => [quote.material, quote.color].filter(Boolean).join(' ') || 'Print';
 
 export function feeLine(quote = {}) {
@@ -76,11 +78,11 @@ function paidOutIds(data) {
 // Saldo van één producent: verdiend en nog niet in een uitbetaling, min verstuurd filament.
 export function balanceOf(username, quotes = [], data = { payouts: [], charges: [] }) {
   const used = paidOutIds(data);
-  const orders = quotes.filter((quote) => quote.producer === username && isEarned(quote) && !used.orders.has(quote.id)).map(feeLine).sort((a, b) => a.shippedAt.localeCompare(b.shippedAt));
+  const orders = quotes.filter((quote) => sameProducer(quote.producer, username) && isEarned(quote) && !used.orders.has(quote.id)).map(feeLine).sort((a, b) => a.shippedAt.localeCompare(b.shippedAt));
   const charges = data.charges.filter((charge) => charge.producer === username && charge.status === 'verstuurd' && !used.charges.has(charge.id)).map((charge) => ({ id: charge.id, label: charge.label, amount: round(charge.amount) }));
   const ordersTotal = round(orders.reduce((sum, order) => sum + order.total, 0));
   const chargesTotal = round(charges.reduce((sum, charge) => sum + charge.amount, 0));
-  const making = quotes.filter((quote) => quote.producer === username && !quote.archivedAt && ['paid', 'print_queue', 'ready_to_ship'].includes(quote.status));
+  const making = quotes.filter((quote) => sameProducer(quote.producer, username) && !quote.archivedAt && ['paid', 'print_queue', 'ready_to_ship'].includes(quote.status));
   const coming = round(making.reduce((sum, quote) => sum + feeLine(quote).total, 0));
   const waiting = data.payouts.filter((payout) => payout.producer === username && payout.status === 'open');
   const paid = data.payouts.filter((payout) => payout.producer === username && payout.status === 'paid');
@@ -150,9 +152,10 @@ export async function cancelPayout(id) {
 
 export function filamentPricePerKg() { const value = money(process.env.PRODUCER_FILAMENT_PRICE_KG); return value > 0 ? value : 22.5; }
 
-export async function requestFilament(account, { color, type, kilos, note }) {
+export async function requestFilament(account, { color, type, kilos, note, amount: fixed }) {
   const kg = Math.max(1, Math.min(20, Math.round(money(kilos) || 1)));
-  const amount = round(kg * filamentPricePerKg());
+  // Bedrag komt van de filamentprijzen (Bambu Lab + verzending + marge); zonder bedrag de oude vaste kiloprijs.
+  const amount = fixed > 0 ? round(fixed) : round(kg * filamentPricePerKg());
   const charge = { id: randomUUID(), producer: account.username, name: account.name || account.username, kind: 'filament', color: clean(color, 60), type: clean(type, 30), kilos: kg, note: clean(note, 300), amount, label: `Filament ${clean(type, 30)} ${clean(color, 60)} · ${kg} kg`.replace(/\s+/g, ' '), status: 'aangevraagd', createdAt: new Date().toISOString() };
   await updatePayouts((data) => { data.charges.push(charge); });
   return charge;

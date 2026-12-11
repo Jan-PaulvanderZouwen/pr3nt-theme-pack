@@ -355,6 +355,9 @@ export function registerAdminRoutes(app) {
     // Alleen een status die je echt hebt gekozen telt: een formulier dat al even openstond, zet een nieuwere status niet terug.
     const statusChosen = typeof req.body.statusWas !== 'string' || req.body.status !== req.body.statusWas;
     if (statusChosen) quote.status = statuses.some(([value]) => value === req.body.status) ? req.body.status : quote.status;
+    // Datum vastleggen als de admin zelf op klaar of verzonden zet: daar rekenen vergoeding en statistieken van de producent mee.
+    if (statusChosen && quote.status === 'ready_to_ship' && !quote.readyAt) quote.readyAt = new Date().toISOString();
+    if (statusChosen && ['shipped', 'delivered'].includes(quote.status) && !quote.shippedAt) quote.shippedAt = new Date().toISOString();
     quote.note = clean(req.body.note, 3000);
     quote.quoteLines = normalizeQuoteLines(req.body);
     const packageSize = validPackageId(req.body.packageSize);

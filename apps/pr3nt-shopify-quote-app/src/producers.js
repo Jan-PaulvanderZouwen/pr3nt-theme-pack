@@ -8,6 +8,9 @@ function money(value) {
   return Number.isFinite(number) ? number : 0;
 }
 
+// Gebruikersnamen (e-mail) vergelijken zonder op hoofdletters te letten: de admin slaat ze klein op.
+export function sameUser(a = '', b = '') { return Boolean(a) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
+
 // Productiefase van een betaalde order.
 export function phaseOf(quote = {}) {
   if (quote.status === 'ready_to_ship') return 'ship';
@@ -23,7 +26,7 @@ export function inProduction(quote = {}) {
 export function canSee(user, quote = {}) {
   if (isWorker(user)) return true;
   if (!isProducer(user)) return false;
-  return quote.producer === user.username || (phaseOf(quote) === 'new' && inProduction(quote));
+  return sameUser(quote.producer, user.username) || (phaseOf(quote) === 'new' && inProduction(quote));
 }
 
 // Wat een producent kan en wil: pauze (geen nieuwe orders) en welke materialen hij print.
@@ -44,13 +47,13 @@ export function accountOf(user, settings = {}) {
 // Mag deze producent deze nieuwe order zien en accepteren? Zijn eigen orders ziet hij altijd.
 export function offeredTo(user, quote, settings) {
   if (!canSee(user, quote)) return false;
-  if (!isProducer(user) || quote.producer === user.username) return true;
+  if (!isProducer(user) || sameUser(quote.producer, user.username)) return true;
   return fitsProducer(accountOf(user, settings), quote);
 }
 
 export function isMine(user, quote = {}) {
   if (isWorker(user)) return true;
-  return isProducer(user) && quote.producer === user.username;
+  return isProducer(user) && sameUser(quote.producer, user.username);
 }
 
 // Vergoeding voor de producent: printen (automatisch berekend of door jou ingevuld) plus verzenden.
