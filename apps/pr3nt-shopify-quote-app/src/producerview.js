@@ -1,11 +1,12 @@
-// Het producentendashboard: Overzicht, Vergoeding, Statistieken, Filament en Account.
+// Het producentendashboard: Overzicht, Vergoeding, Statistieken en Account. Filament staat in workview.js (/admin/filament).
 // Productie zelf (accepteren, klaar melden, verzenden) staat in workview.js.
 import { e } from './ui/layout.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, greeting, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
 import { inProduction, phaseOf, offeredTo, producerFee, accountOf } from './producers.js';
-import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament, filamentPricePerKg } from './payouts.js';
+import { readFilament, canonicalOption } from './filament.js';
+import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament } from './payouts.js';
 
 const money = (value) => { const number = Number(String(value ?? '0').replace(',', '.')); return Number.isFinite(number) ? number : 0; };
 const dateText = (value) => (value ? new Date(value).toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -125,19 +126,6 @@ function statsPage({ context, user }) {
   return renderAdmin({ title: 'Statistieken', user, active: 'p-stats', context, body: `${head}${kpis}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Verdiend</h2><span class="muted small">laatste 6 maanden</span></div><div class="panel-body">${chart}</div></section><section class="panel"><div class="panel-head"><h2>Wat je print</h2></div><div class="panel-body">${materials}</div></section></div>` });
 }
 
-// ---------- Filament ----------
-
-function filamentPage({ context, payouts, user, flash = '' }) {
-  const mine = payouts.charges.filter((charge) => charge.producer === user.username).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  const tone = { aangevraagd: 'wait', verstuurd: 'ok', afgewezen: '' };
-  const text = { aangevraagd: 'Aangevraagd', verstuurd: 'Verstuurd', afgewezen: 'Afgewezen' };
-  const list = mine.length ? `<ul class="request-list">${mine.map((charge) => `<li class="request">${dot(charge.color)}<span><strong>${e(charge.label)}</strong><small>${e(euro(charge.amount))} · ${e(ago(charge.createdAt))}${charge.note ? ` · ${e(charge.note)}` : ''}</small></span><span class="pill ${tone[charge.status] || ''}">${text[charge.status] || e(charge.status)}</span></li>`).join('')}</ul>` : '<p class="empty">Nog geen aanvragen.</p>';
-  const price = filamentPricePerKg();
-  const form = `<form method="post" action="/admin/work/filament" class="form" style="display:grid;gap:12px"><div class="field-grid"><label class="field"><span>Type</span><select name="type">${['PLA', 'PETG', 'ABS', 'ASA', 'TPU'].map((type) => `<option>${type}</option>`).join('')}</select></label><label class="field"><span>Kleur</span><input name="color" required placeholder="Bijv. Zwart" list="fil-colors"></label><label class="field"><span>Aantal kg <small>(1 kg = 1 spoel)</small></span><input name="kilos" type="number" min="1" max="20" value="1" required data-kilos></label><label class="field"><span>Prijs</span><input value="${e(euro(price))} per kg" disabled></label><label class="field wide"><span>Opmerking <small>(optioneel)</small></span><input name="note" maxlength="300" placeholder="Bijv. graag Bambu Lab"></label></div><datalist id="fil-colors">${['Zwart', 'Wit', 'Grijs', 'Rood', 'Blauw', 'Groen', 'Oranje', 'Geel'].map((color) => `<option value="${color}">`).join('')}</datalist><div class="btn-row"><button class="btn btn-dark" type="submit">Aanvragen</button><span class="muted small">Gaat van je volgende uitbetaling af, je hoeft niks apart te betalen.</span></div></form>`;
-  const head = pageHead({ eyebrow: 'Producent', title: 'Filament', text: `Filament via Pr3nt kost ${e(euro(price))} per kg. We sturen het op en verrekenen het met je volgende uitbetaling.` });
-  return renderAdmin({ title: 'Filament', user, active: 'p-filament', context, body: `${flash ? notice(flash) : ''}${head}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Nieuwe aanvraag</h2></div><div class="panel-body">${form}</div></section><section class="panel"><div class="panel-head"><h2>Jouw aanvragen</h2></div><div class="panel-body">${list}</div></section></div>` });
-}
-
 // ---------- Account ----------
 
 function accountPage({ context, account, user, flash = '', error = '' }) {
@@ -178,17 +166,17 @@ export function registerProducerViewRoutes(app) {
     res.send(statsPage({ context, user: req.internalUser }));
   });
 
-  app.get('/admin/work/filament', producerOnly, async (req, res) => {
-    const data = await load(req.internalUser);
-    res.send(filamentPage({ ...data, user: req.internalUser, flash: req.query.sent === '1' ? 'Aangevraagd. Je ziet hier wanneer het verstuurd is.' : '' }));
-  });
+  // Filament staat nu in het gewone filamentbeheer (alleen je eigen spoelen); oude links komen daar uit.
+  app.get('/admin/work/filament', producerOnly, (req, res) => res.redirect(`/admin/filament${req.query.sent === '1' ? '?sent=1' : ''}`));
 
   app.post('/admin/work/filament', producerOnly, async (req, res) => {
     const { account } = await load(req.internalUser);
-    const color = cleanText(req.body?.color, 60);
-    if (!color) return res.redirect('/admin/work/filament');
-    await requestFilament(account, { color, type: cleanText(req.body?.type, 30) || 'PLA', kilos: req.body?.kilos, note: req.body?.note });
-    res.redirect('/admin/work/filament?sent=1');
+    const data = await readFilament();
+    const pick = (key) => canonicalOption(data, key, cleanText(req.body?.[key] === '__new' ? req.body?.[`${key}New`] : req.body?.[key], 60));
+    const color = pick('color');
+    if (!color) return res.redirect('/admin/filament');
+    await requestFilament(account, { color, type: pick('type') || 'PLA', kilos: req.body?.kilos, note: req.body?.note });
+    res.redirect('/admin/filament?sent=1');
   });
 
   app.get('/admin/work/account', producerOnly, async (req, res) => {
