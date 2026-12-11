@@ -327,10 +327,104 @@
     try { values = JSON.parse(opener.getAttribute('data-fill')); } catch (error) { values = {}; }
     Object.keys(values).forEach(function (name) {
       var field = dialog.querySelector('[name="' + name + '"]');
-      if (field && values[name]) field.value = values[name];
+      if (!field || !values[name]) return;
+      if (field.tagName === 'SELECT' && !Array.prototype.some.call(field.options, function (option) { return option.value === values[name]; })) {
+        var extra = document.createElement('option');
+        extra.value = values[name];
+        extra.textContent = values[name];
+        field.insertBefore(extra, field.querySelector('option[value="__new"]'));
+      }
+      field.value = values[name];
+      var optionField = field.closest('[data-option-field]');
+      if (optionField) syncOption(optionField);
     });
     var grams = dialog.querySelector('[name="grams"]');
     if (grams) setTimeout(function () { grams.focus(); }, 30);
+  });
+
+  // ---------- Keuzelijsten met 'Nieuwe optie' (filament) ----------
+  // Kies je '+ Nieuwe …', dan verschijnt een tekstveld. Lijkt de nieuwe naam op een bestaande optie
+  // (hoofdletters, spaties, een tikfout), dan stellen we de bestaande voor tegen dubbele invoer.
+  function norm(value) {
+    return String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9+]/g, '');
+  }
+  function distance(a, b) {
+    if (Math.abs(a.length - b.length) > 2) return 3;
+    var prev = [];
+    for (var j = 0; j <= b.length; j += 1) prev[j] = j;
+    for (var i = 1; i <= a.length; i += 1) {
+      var cur = [i];
+      for (var k = 1; k <= b.length; k += 1) cur[k] = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + (a[i - 1] === b[k - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function lookalikes(value, options) {
+    var n = norm(value);
+    if (n.length < 2) return [];
+    return options.filter(function (option) {
+      var o = norm(option);
+      if (!o) return false;
+      if (o === n) return true;
+      if (n.length >= 3 && o.length >= 3 && (o.indexOf(n) === 0 || n.indexOf(o) === 0)) return true;
+      return distance(n, o) <= (Math.min(n.length, o.length) >= 5 ? 2 : 1);
+    });
+  }
+  function optionParts(field) {
+    return { select: field.querySelector('[data-option-select]'), input: field.querySelector('[data-option-new]'), hint: field.querySelector('[data-option-hint]') };
+  }
+  function syncOption(field) {
+    var parts = optionParts(field);
+    var isNew = parts.select.value === '__new';
+    parts.input.hidden = !isNew;
+    parts.input.required = isNew;
+    if (!isNew) { parts.hint.hidden = true; parts.hint.innerHTML = ''; }
+    return parts;
+  }
+  function checkOption(field) {
+    var parts = optionParts(field);
+    var options = [];
+    try { options = JSON.parse(parts.input.getAttribute('data-options') || '[]'); } catch (error) { options = []; }
+    var matches = parts.select.value === '__new' ? lookalikes(parts.input.value, options).slice(0, 3) : [];
+    parts.hint.hidden = !matches.length;
+    parts.hint.innerHTML = '';
+    if (!matches.length) return matches;
+    parts.hint.appendChild(document.createTextNode('Bestaat al: '));
+    matches.forEach(function (match, index) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = match;
+      button.addEventListener('click', function () {
+        parts.select.value = match;
+        parts.input.value = '';
+        syncOption(field);
+      });
+      if (index) parts.hint.appendChild(document.createTextNode(', '));
+      parts.hint.appendChild(button);
+    });
+    parts.hint.appendChild(document.createTextNode('. Kies die, of sla op om toch iets nieuws toe te voegen.'));
+    return matches;
+  }
+  document.querySelectorAll('[data-option-field]').forEach(function (field) {
+    var parts = optionParts(field);
+    if (!parts.select || !parts.input) return;
+    parts.select.addEventListener('change', function () {
+      syncOption(field);
+      if (parts.select.value === '__new') setTimeout(function () { parts.input.focus(); }, 20);
+    });
+    parts.input.addEventListener('input', function () { delete parts.input.dataset.confirmed; checkOption(field); });
+  });
+  // Opslaan met een naam die op een bestaande lijkt: de eerste keer tegenhouden, de tweede keer mag het.
+  document.querySelectorAll('form[data-option-form]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      var blocked = null;
+      form.querySelectorAll('[data-option-field]').forEach(function (field) {
+        var parts = optionParts(field);
+        if (blocked || !parts.input || parts.input.hidden || parts.input.dataset.confirmed === parts.input.value) return;
+        if (checkOption(field).length) { parts.input.dataset.confirmed = parts.input.value; blocked = parts.input; }
+      });
+      if (blocked) { cancel(event, form); blocked.focus(); }
+    });
   });
 
   // ---------- Instellingen: aantal printers ----------

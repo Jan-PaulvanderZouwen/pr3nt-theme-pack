@@ -1,4 +1,5 @@
 // Beheer: Verzenden (labels zelf en gebundeld maken) en Uitbetalen (producenten betalen).
+import { addProducerDelivery } from './filament.js';
 import { bundlePackage } from './packages.js';
 import { e } from './ui/layout.js';
 import { adminOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch } from './ui/adminshell.js';
@@ -129,7 +130,7 @@ function payPage({ context, payouts, user, flash = '', warn = '' }) {
 
   const charges = payouts.charges.filter((charge) => charge.status === 'aangevraagd');
   const chargeRows = charges.map((charge) => `<li class="request">${dot(charge.color)}<span><strong>${e(charge.name)} · ${e(charge.label)}</strong><small>${e(euro(charge.amount))} · ${e(ago(charge.createdAt))}${charge.note ? ` · ${e(charge.note)}` : ''}</small></span><form method="post" action="/admin/uitbetalen/filament/${encodeURIComponent(charge.id)}" class="btn-row"><button class="btn btn-primary" type="submit" name="status" value="verstuurd" title="Gaat van de volgende uitbetaling af">Verstuurd</button><button class="btn btn-quiet" type="submit" name="status" value="afgewezen">Afwijzen</button></form></li>`).join('');
-  const chargePanel = charges.length ? `<section class="panel"><div class="panel-head"><h2>Filament voor producenten</h2><span class="muted small">${charges.length} open</span></div><div class="panel-body"><ul class="request-list">${chargeRows}</ul><p class="muted small">Op Verstuurd gaat het bedrag van de volgende uitbetaling af.</p></div></section>` : '';
+  const chargePanel = charges.length ? `<section class="panel"><div class="panel-head"><h2>Filament voor producenten</h2><span class="muted small">${charges.length} open</span></div><div class="panel-body"><ul class="request-list">${chargeRows}</ul><p class="muted small">Op Verstuurd gaat het bedrag van de volgende uitbetaling af en komt het filament op de voorraad van de producent.</p></div></section>` : '';
 
   const history = payouts.payouts.filter((payout) => payout.status === 'paid').sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt)));
   const historyPanel = history.length ? `<section class="panel"><div class="panel-head"><h2>Uitbetaald</h2><a class="btn btn-quiet" href="/admin/uitbetalen/alles.csv">Exporteer alles (CSV)</a></div><div class="panel-body"><ul class="request-list">${history.slice(0, 25).map((payout) => `<li class="request"><span><strong>${e(payout.name)} · ${e(euro(payout.total))}</strong><small>${e(payout.reference)} · ${plural(payout.orders.length, 'order', 'orders')} · betaald ${e(dateText(payout.paidAt))}</small></span><a class="btn btn-quiet" href="/admin/uitbetalen/${encodeURIComponent(payout.id)}.csv">CSV</a></li>`).join('')}</ul></div></section>` : '';
@@ -235,7 +236,7 @@ export function registerPayoutViewRoutes(app) {
   });
 
   app.post('/admin/uitbetalen/filament/:id', admin, async (req, res) => {
-    try { await setChargeStatus(req.params.id, String(req.body?.status || '')); return back(res, 'charge'); } catch (error) { return back(res, '', error.message); }
+    try { const charge = await setChargeStatus(req.params.id, String(req.body?.status || '')); if (charge?.status === 'verstuurd') await addProducerDelivery(charge).catch((error) => console.warn('[filament] voorraad niet bijgewerkt:', error.message)); return back(res, 'charge'); } catch (error) { return back(res, '', error.message); }
   });
 }
 

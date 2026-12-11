@@ -277,7 +277,8 @@ export function producersView({ user, applications, producers, accounts = new Ma
     const account = accounts.get(String(p.email || '').toLowerCase());
     const state = !account ? '<span class="muted small">Nog geen account</span>' : account.passwordHash ? '<span class="pill ok">Actief</span>' : '<span class="pill wait">Uitgenodigd</span>';
     const button = account?.passwordHash ? '' : `<form method="post" action="${url('/producenten/uitnodigen')}"><input type="hidden" name="email" value="${e(p.email || '')}"><input type="hidden" name="name" value="${e(p.name || '')}"><input type="hidden" name="company" value="${e(p.company || '')}"><button class="btn btn-quiet">${account ? 'Opnieuw uitnodigen' : 'Uitnodigen'}</button></form>`;
-    return `<div class="btn-row">${state}${button}</div>`;
+    const look = account?.passwordHash ? `<form method="post" action="/admin/meekijken"><input type="hidden" name="username" value="${e(account.username)}"><button class="btn btn-quiet" title="Bekijk app.pr3nt.nl zoals deze producent hem ziet">Meekijken</button></form>` : '';
+    return `<div class="btn-row">${state}${button}${look}</div>`;
   };
   const rows = producers.map((p) => `<tr><td><a class="cms-strong" href="${url(`/klanten/${p.id}`)}">${e(p.name || p.email)}</a><div class="muted small">${e(p.email)}</div></td><td class="small">${e(p.city || '–')}</td><td class="num">${p.open}</td><td class="num">${euro(p.earned)}</td><td>${appCell(p)}</td></tr>`);
   const head = pageHead({ eyebrow: 'Beheer', title: 'Producenten', text: 'Aanmeldingen via pr3nt.nl/producent-worden. Goedgekeurde producenten werken in app.pr3nt.nl: daar zien ze alleen nieuwe orders en hun eigen orders.' });

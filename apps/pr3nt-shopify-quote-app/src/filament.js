@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { sessionSecret } from './sessionsecret.js';
+import { sessionUser as teamSessionUser, isTeam, isProducer, readSettings as readTeamSettings } from './myparcel.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,13 +33,85 @@ async function readJson(filePath, fallback) { try { const data = JSON.parse(awai
 async function writeJson(filePath, data) { await writeFile(filePath, JSON.stringify(data, null, 2)); }
 async function readSettings() { const saved = await readJson(settingsFilePath, {}); const users = Array.isArray(saved.users) ? saved.users.map((user) => ({ username: clean(user.username, 80), name: clean(user.name || user.username, 120), role: user.role === 'admin' ? 'admin' : 'worker' })).filter((user) => user.username) : []; return { users }; }
 async function readQuotes() { const quotes = await readJson(quotesFilePath, []); return Array.isArray(quotes) ? quotes : []; }
-export async function readFilament() { const data = await readJson(filamentFilePath, {}); return { requests: Array.isArray(data.requests) ? data.requests : [], deliveries: Array.isArray(data.deliveries) ? data.deliveries : [], usage: Array.isArray(data.usage) ? data.usage : [] }; }
-async function writeFilament(data) { await writeJson(filamentFilePath, { requests: Array.isArray(data.requests) ? data.requests : [], deliveries: Array.isArray(data.deliveries) ? data.deliveries : [], usage: Array.isArray(data.usage) ? data.usage : [] }); }
+export async function readFilament() { const data = await readJson(filamentFilePath, {}); const options = data.options && typeof data.options === 'object' ? data.options : {}; return { requests: Array.isArray(data.requests) ? data.requests : [], deliveries: Array.isArray(data.deliveries) ? data.deliveries : [], usage: Array.isArray(data.usage) ? data.usage : [], options: { color: listOf(options.color), type: listOf(options.type), supplier: listOf(options.supplier) } }; }
+async function writeFilament(data) { await writeJson(filamentFilePath, { requests: Array.isArray(data.requests) ? data.requests : [], deliveries: Array.isArray(data.deliveries) ? data.deliveries : [], usage: Array.isArray(data.usage) ? data.usage : [], options: data.options || {} }); }
+function listOf(value) { return Array.isArray(value) ? value.map((item) => clean(item, 120)).filter(Boolean) : []; }
+
+// ---------- Keuzelijsten (kleur, type, leverancier) ----------
+// Vaste startwaarden plus alles wat al eens is ingevoerd of als optie is toegevoegd.
+export const defaultOptions = { color: ['Zwart', 'Wit', 'Grijs', 'Rood', 'Blauw', 'Groen', 'Geel', 'Oranje'], type: ['PLA', 'PETG', 'ABS', 'ASA', 'TPU'], supplier: ['TM3D', 'Bambu Lab', 'Pr3nt'] };
+// Vergelijkbare schrijfwijzen worden één optie: 'zwart', ' Zwart ', 'ZWART' en 'Petg' / 'PET-G'.
+export function normalizeOption(value = '') { return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9+]/g, ''); }
+export function optionList(data, key) {
+  const seen = new Map();
+  const all = [...defaultOptions[key], ...(data.options?.[key] || []), ...[...data.deliveries, ...data.usage, ...data.requests].map((item) => item[key])];
+  for (const raw of all) { const value = clean(raw, 120); const norm = normalizeOption(value); if (norm && !seen.has(norm)) seen.set(norm, value); }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'nl'));
+}
+// Kies de bestaande schrijfwijze als een nieuwe waarde (vrijwel) gelijk is aan een bestaande optie.
+export function canonicalOption(data, key, value) {
+  const text = clean(value, 120);
+  const norm = normalizeOption(text);
+  if (!norm) return '';
+  return optionList(data, key).find((option) => normalizeOption(option) === norm) || text;
+}
+// Waarde uit een keuzelijst met 'Nieuwe optie': bij nieuw komt de tekst uit het extra veld en wordt hij bewaard.
+function pickOption(data, body, key) {
+  const raw = body?.[key] === '__new' ? body?.[`${key}New`] : body?.[key];
+  const value = canonicalOption(data, key, raw);
+  if (value && !optionList(data, key).includes(value)) { data.options = data.options || {}; data.options[key] = [...(data.options[key] || []), value]; }
+  return value;
+}
 
 export function workerLabel(username = '', settings = { users: [] }) { if (username === 'admin') return 'Admin'; const found = settings.users.find((user) => user.username === username); return found?.name || username || '-'; }
 function keyFor(item = {}) { return [item.worker || item.username || '', item.type || '', item.color || '', item.supplier || ''].map((value) => clean(value, 120).toLowerCase()).join('|'); }
 function quoteFilamentUsage(quotes = []) { return quotes.filter((quote) => !quote.archivedAt).map((quote) => { const worker = clean(quote.assignedWorker || quote.productionWorker || quote.employee || '', 80).toLowerCase(); const used = grams(quote.filamentGrams || quote.materialGrams || quote.printGrams || quote.gramsUsed || 0); if (!worker || !used) return null; return { id: `quote-${quote.id}`, worker, type: clean(quote.material || quote.filamentType || '', 80), color: clean(quote.color || quote.filamentColor || '', 120), supplier: clean(quote.filamentSupplier || '', 120), grams: used, orderId: quote.id, createdAt: quote.updatedAt || quote.createdAt || '' }; }).filter(Boolean); }
-export function stockRows(data, quotes, settings, user) { const delivered = new Map(); const used = new Map(); const usage = [...data.usage, ...quoteFilamentUsage(quotes)]; for (const item of data.deliveries) { const key = keyFor(item); delivered.set(key, (delivered.get(key) || 0) + grams(item.grams)); } for (const item of usage) { const key = keyFor(item); used.set(key, (used.get(key) || 0) + grams(item.grams)); } const keys = new Set([...delivered.keys(), ...used.keys()]); const rows = [...keys].map((key) => { const [worker, type, color, supplier] = key.split('|'); const deliveredGrams = delivered.get(key) || 0; const usedGrams = used.get(key) || 0; return { worker, type, color, supplier, deliveredGrams, usedGrams, availableGrams: deliveredGrams - usedGrams }; }); return rows.filter((row) => isAdmin(user) || row.worker === user.username).sort((a, b) => `${a.worker}${a.type}${a.color}`.localeCompare(`${b.worker}${b.type}${b.color}`)); }
+// Verbruik zonder leverancier telt mee bij de spoel van dezelfde kleur en hetzelfde type (met de meeste voorraad).
+export function stockRows(data, quotes, settings, user) { const delivered = new Map(); const used = new Map(); const usage = [...data.usage, ...quoteFilamentUsage(quotes)]; for (const item of data.deliveries) { const key = keyFor(item); delivered.set(key, (delivered.get(key) || 0) + grams(item.grams)); } for (const item of usage) { let key = keyFor(item); if (!delivered.has(key) && !clean(item.supplier)) { const prefix = key.slice(0, -1); const match = [...delivered.keys()].filter((candidate) => candidate.startsWith(prefix)).sort((a, b) => ((delivered.get(b) || 0) - (used.get(b) || 0)) - ((delivered.get(a) || 0) - (used.get(a) || 0)))[0]; if (match) key = match; } used.set(key, (used.get(key) || 0) + grams(item.grams)); } const keys = new Set([...delivered.keys(), ...used.keys()]); const rows = [...keys].map((key) => { const [worker, type, color, supplier] = key.split('|'); const deliveredGrams = delivered.get(key) || 0; const usedGrams = used.get(key) || 0; return { worker, type, color, supplier, deliveredGrams, usedGrams, availableGrams: deliveredGrams - usedGrams }; }); return rows.filter((row) => isAdmin(user) || row.worker === String(user.username || '').toLowerCase()).sort((a, b) => `${a.worker}${a.type}${a.color}`.localeCompare(`${b.worker}${b.type}${b.color}`)); }
+
+// ---------- Kan ik deze order printen? ----------
+// Materiaalfamilie: 'PLA Basic', 'pla+' en 'PLA mat' tellen als PLA; 'PET-G' als PETG.
+const families = ['petg', 'pla', 'abs', 'asa', 'tpu', 'pc', 'pa', 'nylon', 'hips', 'pva'];
+export function materialFamily(value = '') {
+  const norm = normalizeOption(value).replace(/\+/g, '');
+  if (!norm) return '';
+  return families.find((family) => norm.startsWith(family)) || norm;
+}
+function sameColor(a = '', b = '') {
+  const left = normalizeOption(a);
+  const right = normalizeOption(b);
+  return Boolean(left && right && (left === right || left.includes(right) || right.includes(left)));
+}
+// Gram filament van een order: uit de offerteregel 'filament/materiaal/gram', anders uit een los veld.
+export function orderGrams(quote = {}) {
+  const lines = Array.isArray(quote.quoteLines) ? quote.quoteLines : [];
+  const line = lines.find((item) => /fil+ament|materiaal|gram/i.test(`${item.label || ''} ${item.description || ''}`));
+  const fromLine = grams(line?.qty || line?.quantity || 0);
+  return fromLine || grams(quote.filamentGrams || quote.materialGrams || quote.printGrams || 0);
+}
+// Waarschuwing vóór accepteren: heeft deze gebruiker genoeg van het juiste materiaal in de juiste kleur?
+// Alleen een indicatie: de producent kan altijd 'Toch printen'.
+export function filamentCheck(quote = {}, username = '', data = { deliveries: [], usage: [], requests: [] }) {
+  const type = clean(quote.material, 80);
+  const color = clean(quote.color, 120);
+  const need = orderGrams(quote);
+  if (!type && !color) return { ok: true, unknown: true, need, have: 0, label: '', text: '' };
+  const me = String(username || '').toLowerCase();
+  const rows = stockRows(data, [], { users: [] }, { username: me, role: 'producer' });
+  const family = materialFamily(type);
+  const sameType = rows.filter((row) => !family || materialFamily(row.type) === family);
+  const match = sameType.filter((row) => !color || sameColor(row.color, color));
+  const have = Math.max(0, match.reduce((sum, row) => sum + row.availableGrams, 0));
+  const label = [type, color].filter(Boolean).join(' ');
+  const ok = need ? have >= need : have > 0;
+  let text = '';
+  if (!ok) {
+    if (!sameType.some((row) => row.availableGrams > 0)) text = `Geen ${type || 'filament'} op voorraad`;
+    else if (!have) text = `Geen ${label} op voorraad`;
+    else text = `Te weinig ${label}: ${fmtGrams(have)} over, nodig ${fmtGrams(need)}`;
+  }
+  return { ok, unknown: false, need, have, label, text };
+}
 
 function appCss() { return `:root{--bg:#f4f6f5;--card:#fff;--ink:#101820;--muted:#667085;--line:#e3e8ef;--green:#00d084}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.unified-app{min-height:100vh;display:grid;grid-template-columns:250px 1fr}.unified-side{background:#101820;color:#fff;padding:22px;display:flex;flex-direction:column;gap:22px}.unified-logo{font-size:28px;font-weight:950;letter-spacing:-.07em}.unified-sub,.subtle{font-size:12px;color:#9ca7ad}.unified-nav{display:grid;gap:8px}.unified-nav a{display:flex;align-items:center;justify-content:space-between;color:#d7dde0;text-decoration:none;padding:11px 12px;border-radius:14px;font-weight:850}.unified-nav a.active,.unified-nav a:hover{background:rgba(0,208,132,.13);color:#fff}.access-card{margin-top:auto;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);border-radius:16px;padding:12px}.access-card strong,.access-card span{display:block}.access-card span{color:#cbd5e1;font-size:12px;margin-top:3px}.unified-content{padding:26px;min-width:0}.unified-logout button{width:100%;background:#fff;color:#101820;border:1px solid rgba(255,255,255,.2)}.top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:18px}.eyebrow{color:var(--muted);font-weight:850;text-transform:uppercase;letter-spacing:.08em;font-size:12px}h1{font-size:34px;letter-spacing:-.05em;margin:4px 0 6px}.muted{color:var(--muted)}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:0 10px 30px rgba(16,24,32,.04)}.stat strong{display:block;font-size:28px;letter-spacing:-.04em}table{width:100%;border-collapse:collapse}th,td{padding:13px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.badge{display:inline-flex;border-radius:999px;background:#eef2f7;padding:5px 9px;font-size:12px;font-weight:850}.badge.green{background:#e9fbf2;color:#087443}.badge.orange{background:#fff7ed;color:#9a3412}.button,button{border:0;border-radius:12px;background:#101820;color:#fff;padding:10px 13px;font-weight:850;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:7px}.button.light,button.light{background:#fff;color:#101820;border:1px solid #cbd5e1}select,input,textarea{border:1px solid #cbd5e1;border-radius:12px;padding:9px 10px;font:inherit;background:#fff;width:100%}label span{display:block;font-weight:850;margin-bottom:5px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.small-form{display:grid;gap:10px}.danger{background:#fff1f0;color:#991b1b;border:1px solid #fecaca}@media(max-width:900px){.unified-app{grid-template-columns:1fr}.unified-side{position:static}.unified-nav{grid-template-columns:repeat(2,1fr)}.cards,.grid2,.grid3{grid-template-columns:1fr}.unified-content{padding:16px}table,thead,tbody,tr,td,th{display:block}thead{display:none}td{border-bottom:0}}`; }
 function navItems(user) { return isAdmin(user) ? [['admin', '/admin?classic=1', 'Admin orders'], ['work', '/admin/work', 'Productie'], ['filament', '/admin/filament', 'Filament'], ['users', '/admin/users', 'Gebruikers'], ['options', '/admin/work/options', 'Instellingen'], ['agenda', '/admin/work/agenda', 'Planning'], ['stats', '/admin/work/stats', 'Statistieken']] : [['work', '/admin/work', 'Productie'], ['filament', '/admin/filament', 'Filament'], ['agenda', '/admin/work/agenda', 'Planning']]; }
@@ -58,10 +131,29 @@ function filamentHtml(data, quotes, settings, user, saved = false) {
   return shell(user, `<div class="top"><div><span class="eyebrow">Voorraad</span><h1>Filament</h1><p class="muted">Aanvragen, leveringen en verbruik per medewerker, kleur, type en leverancier.</p></div></div>${saved ? '<div class="card" style="margin-bottom:16px;background:#ecfdf3">Filamentgegevens opgeslagen.</div>' : ''}<section class="cards"><div class="card stat"><span class="muted">Open aanvragen</span><strong>${openRequests.length}</strong></div><div class="card stat"><span class="muted">Geleverd</span><strong>${fmtGrams(deliveredTotal)}</strong></div><div class="card stat"><span class="muted">Verbruikt</span><strong>${fmtGrams(usedTotal)}</strong></div><div class="card stat"><span class="muted">Beschikbaar</span><strong>${fmtGrams(availableTotal)}</strong></div></section><section class="grid2" style="margin-bottom:16px"><form class="card small-form" method="post" action="/admin/filament/request"><h2>Filament aanvragen</h2><section class="grid3"><label><span>Kleur</span><input name="color" required placeholder="Bijv. zwart"></label><label><span>Type</span><input name="type" required placeholder="PLA, PETG, ABS"></label><label><span>Aantal gram</span><input name="grams" inputmode="decimal" required placeholder="1000"></label></section><label><span>Leverancier</span><input name="supplier" placeholder="Bijv. TM3D"></label><label><span>Opmerking</span><textarea name="note" rows="3" placeholder="Reden of gewenste spoel"></textarea></label><button type="submit">Aanvraag indienen</button></form><form class="card small-form" method="post" action="/admin/filament/use"><h2>Verbruik registreren</h2>${isAdmin(user) ? `<label><span>Medewerker</span><select name="worker">${workerOptions(settings, user.username)}</select></label>` : ''}<section class="grid3"><label><span>Kleur</span><input name="color" required></label><label><span>Type</span><input name="type" required></label><label><span>Aantal gram</span><input name="grams" inputmode="decimal" required></label></section><label><span>Leverancier</span><input name="supplier" placeholder="Bijv. TM3D"></label><label><span>Ordernummer</span><input name="orderId" placeholder="Optioneel"></label><button type="submit">Verbruik opslaan</button></form></section>${isAdmin(user) ? `<section class="card" style="margin-bottom:16px"><h2>Levering registreren</h2><form class="small-form" method="post" action="/admin/filament/delivery"><section class="grid3"><label><span>Medewerker</span><select name="worker">${workerOptions(settings)}</select></label><label><span>Kleur</span><input name="color" required></label><label><span>Type</span><input name="type" required></label></section><section class="grid3"><label><span>Aantal gram geleverd</span><input name="grams" inputmode="decimal" required></label><label><span>Leverancier</span><input name="supplier" value="TM3D"></label><label><span>Referentie</span><input name="reference" placeholder="Bestelnummer / factuur"></label></section><button type="submit">Levering opslaan</button></form></section>` : ''}<section class="card" style="margin-bottom:16px"><h2>Beschikbare grammen per medewerker</h2><table><thead><tr><th>Medewerker</th><th>Kleur</th><th>Type</th><th>Geleverd</th><th>Verbruikt</th><th>Beschikbaar</th><th>Leverancier</th></tr></thead><tbody>${stockTable || '<tr><td colspan="7">Nog geen filamentgegevens.</td></tr>'}</tbody></table></section><section class="card"><h2>Filamentaanvragen</h2><table><thead><tr><th>Medewerker</th><th>Kleur</th><th>Type</th><th>Aantal gram</th><th>Leverancier</th><th>Status</th><th>Actie / opmerking</th></tr></thead><tbody>${requestTable || '<tr><td colspan="7">Nog geen aanvragen.</td></tr>'}</tbody></table></section>`);
 }
 
+// Opslaan: eigen team én producenten. Een producent registreert alleen voor zichzelf; alleen de admin kiest een ander.
+function requireTeam(req, res, next) { const user = teamSessionUser(req); if (isTeam(user)) { req.internalUser = user; return next(); } return res.redirect('/admin/login'); }
+const back = (req) => '/admin/filament?saved=1';
+function ownerOf(req) { return isAdmin(req.internalUser) ? clean(req.body.worker || req.internalUser.username, 80).toLowerCase() : String(req.internalUser.username || '').toLowerCase(); }
+
+// Een producent koppelt verbruik alleen aan zijn eigen orders.
+async function ownOrderId(req) { const id = clean(req.body.orderId, 120); if (!id || !isProducer(req.internalUser)) return id; const quote = (await readQuotes()).find((item) => item.id === id); return quote?.producer === req.internalUser.username ? id : ''; }
+
 export function registerFilamentRoutes(app) {
   app.get('/admin/filament', requireInternal, async (req, res) => { const [data, quotes, settings] = await Promise.all([readFilament(), readQuotes(), readSettings()]); res.send(filamentHtml(data, quotes, settings, req.internalUser, req.query.saved === '1')); });
-  app.post('/admin/filament/request', requireInternal, async (req, res) => { const data = await readFilament(); data.requests.unshift({ id: randomUUID(), worker: req.internalUser.username, workerName: req.internalUser.name || req.internalUser.username, color: clean(req.body.color, 120), type: clean(req.body.type, 80), grams: grams(req.body.grams), supplier: clean(req.body.supplier || 'TM3D', 120), note: clean(req.body.note, 500), status: 'aangevraagd', createdAt: new Date().toISOString() }); await writeFilament(data); res.redirect('/admin/filament?saved=1'); });
-  app.post('/admin/filament/use', requireInternal, async (req, res) => { const data = await readFilament(); const worker = isAdmin(req.internalUser) ? clean(req.body.worker || req.internalUser.username, 80).toLowerCase() : req.internalUser.username; data.usage.unshift({ id: randomUUID(), worker, color: clean(req.body.color, 120), type: clean(req.body.type, 80), grams: grams(req.body.grams), supplier: clean(req.body.supplier || 'TM3D', 120), orderId: clean(req.body.orderId, 120), createdAt: new Date().toISOString(), createdBy: req.internalUser.username }); await writeFilament(data); res.redirect('/admin/filament?saved=1'); });
-  app.post('/admin/filament/delivery', requireAdmin, async (req, res) => { const data = await readFilament(); data.deliveries.unshift({ id: randomUUID(), worker: clean(req.body.worker || 'admin', 80).toLowerCase(), color: clean(req.body.color, 120), type: clean(req.body.type, 80), grams: grams(req.body.grams), supplier: clean(req.body.supplier || 'TM3D', 120), reference: clean(req.body.reference, 160), createdAt: new Date().toISOString(), createdBy: req.internalUser.username }); await writeFilament(data); res.redirect('/admin/filament?saved=1'); });
-  app.post('/admin/filament/request/:id/status', requireAdmin, async (req, res) => { const data = await readFilament(); const request = data.requests.find((item) => item.id === req.params.id); if (request) { const allowed = new Set(['aangevraagd', 'besteld', 'geleverd', 'afgewezen']); if (allowed.has(req.body.status)) request.status = req.body.status; request.updatedAt = new Date().toISOString(); request.updatedBy = req.internalUser.username; if (request.status === 'geleverd' && req.body.registerDelivery === '1' && !request.deliveryId) { request.deliveryId = randomUUID(); data.deliveries.unshift({ id: request.deliveryId, worker: clean(request.worker || 'admin', 80).toLowerCase(), color: clean(request.color, 120), type: clean(request.type, 80), grams: grams(request.grams), supplier: clean(request.supplier || 'TM3D', 120), reference: `Aanvraag ${request.id.slice(0, 8)}`, createdAt: request.updatedAt, createdBy: req.internalUser.username }); } } await writeFilament(data); res.redirect('/admin/filament?saved=1'); });
+  app.post('/admin/filament/request', requireInternal, async (req, res) => { const data = await readFilament(); const color = pickOption(data, req.body, 'color'); const type = pickOption(data, req.body, 'type'); if (!color || !type) return res.redirect('/admin/filament'); data.requests.unshift({ id: randomUUID(), worker: req.internalUser.username, workerName: req.internalUser.name || req.internalUser.username, color, type, grams: grams(req.body.grams), supplier: pickOption(data, req.body, 'supplier'), note: clean(req.body.note, 500), status: 'aangevraagd', createdAt: new Date().toISOString() }); await writeFilament(data); res.redirect(back(req)); });
+  app.post('/admin/filament/use', requireTeam, async (req, res) => { const data = await readFilament(); const color = pickOption(data, req.body, 'color'); const type = pickOption(data, req.body, 'type'); if (!color || !type || !grams(req.body.grams)) return res.redirect('/admin/filament'); data.usage.unshift({ id: randomUUID(), worker: ownerOf(req), color, type, grams: grams(req.body.grams), supplier: pickOption(data, req.body, 'supplier'), orderId: await ownOrderId(req), createdAt: new Date().toISOString(), createdBy: req.internalUser.imp?.username || req.internalUser.username }); await writeFilament(data); res.redirect(back(req)); });
+  // Levering of eigen voorraad: de admin voor iedereen, een producent voor zichzelf (eigen gekochte spoelen).
+  app.post('/admin/filament/delivery', requireTeam, async (req, res) => { if (!isAdmin(req.internalUser) && !isProducer(req.internalUser)) return res.status(403).send('Geen toegang'); const data = await readFilament(); const color = pickOption(data, req.body, 'color'); const type = pickOption(data, req.body, 'type'); if (!color || !type || !grams(req.body.grams)) return res.redirect('/admin/filament'); data.deliveries.unshift({ id: randomUUID(), worker: ownerOf(req), color, type, grams: grams(req.body.grams), supplier: pickOption(data, req.body, 'supplier'), reference: clean(req.body.reference, 160), createdAt: new Date().toISOString(), createdBy: req.internalUser.imp?.username || req.internalUser.username }); await writeFilament(data); res.redirect(back(req)); });
+  app.post('/admin/filament/request/:id/status', requireAdmin, async (req, res) => { const data = await readFilament(); const request = data.requests.find((item) => item.id === req.params.id); if (request) { const allowed = new Set(['aangevraagd', 'besteld', 'geleverd', 'afgewezen']); if (allowed.has(req.body.status)) request.status = req.body.status; request.updatedAt = new Date().toISOString(); request.updatedBy = req.internalUser.username; if (request.status === 'geleverd' && req.body.registerDelivery === '1' && !request.deliveryId) { request.deliveryId = randomUUID(); data.deliveries.unshift({ id: request.deliveryId, worker: clean(request.worker || 'admin', 80).toLowerCase(), color: clean(request.color, 120), type: clean(request.type, 80), grams: grams(request.grams), supplier: clean(request.supplier || '', 120), reference: `Aanvraag ${request.id.slice(0, 8)}`, createdAt: request.updatedAt, createdBy: req.internalUser.username }); } } await writeFilament(data); res.redirect('/admin/filament?saved=1'); });
+}
+
+// Filament dat Pr3nt naar een producent stuurt (aanvraag via de uitbetaling), komt meteen op zijn voorraad.
+export async function addProducerDelivery(charge = {}) {
+  if (!charge.producer || !charge.kilos) return;
+  const data = await readFilament();
+  const id = `charge-${charge.id}`;
+  if (data.deliveries.some((item) => item.id === id)) return;
+  data.deliveries.unshift({ id, worker: String(charge.producer).toLowerCase(), color: canonicalOption(data, 'color', charge.color), type: canonicalOption(data, 'type', charge.type), grams: grams(charge.kilos) * 1000, supplier: 'Pr3nt', reference: 'Via Pr3nt', createdAt: new Date().toISOString(), createdBy: 'admin' });
+  await writeFilament(data);
 }
