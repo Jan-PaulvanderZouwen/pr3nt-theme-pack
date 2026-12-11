@@ -17,7 +17,7 @@ import { claimOrder } from './claims.js';
 import { notifyProducerAccepted } from './producermail.js';
 import { readPayouts, balanceOf, isEarned, feeLine } from './payouts.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
-import { stockRows, workerLabel, optionList, filamentCheck, readFilament, orderGrams, shopQuote } from './filament.js';
+import { stockRows, workerLabel, optionList, filamentCheck, readFilament, orderGrams, shopQuote, shopColors } from './filament.js';
 import { humanize } from './sitecontent.js';
 import { quoteTotalInclVat, money, vatRatePercent } from './vat.js';
 import { packageOptions, packageOf, defaultPackageId, myParcelTypes } from './packages.js';
@@ -225,11 +225,20 @@ function filamentPage({ context, user, saved, charges = [], flash: flashText = '
   const ownOrders = productionOrders(quotes).filter((quote) => !producer || sameUser(quote.producer, user.username));
   const orderField = `<label class="field"><span>Order <small>(optioneel)</small></span><select class="form-select" name="orderId"><option value="">Geen order</option>${ownOrders.map((quote) => `<option value="${e(quote.id)}">${e(quote.id)}${producer ? '' : ` · ${e(quote.name || '')}`}</option>`).join('')}</select></label>`;
   const shop = filament.shop;
-  // Producenten zien alleen het totaal, niet de opbouw (inkoopprijs, verzending, marge). Daarom per materiaal de eindprijzen voor 1 t/m 20 spoelen.
-  const totals = Object.fromEntries(shop.items.map((item) => [item.type, Array.from({ length: 20 }, (_, index) => shopQuote(shop, item.type, index + 1).amount)]));
-  const buyFields = uniq(`<div class="form-grid" data-shop='${e(JSON.stringify(totals))}'>${optionSelect('type', 'Materiaal', shop.items.map((item) => item.type), { allowNew: false })}${optionSelect('color', 'Kleur', colors, { newLabel: 'Nieuwe kleur' })}<label class="field"><span>Aantal spoelen <small>(1 kg per spoel)</small></span><input class="form-control" name="kilos" type="number" min="1" max="20" value="1" required></label><label class="field"><span>Totaal <small>(incl. verzendkosten)</small></span><input class="form-control" value="" disabled data-shop-total></label></div>`);
-  const shopRows = shop.items.map((item) => `<div class="form-grid"><label class="field"><span>Materiaal</span><input class="form-control" name="shopType" value="${e(item.type)}" maxlength="60"></label><label class="field"><span>Bambu Lab-prijs per spoel (€)</span><input class="form-control" name="shopPrice" value="${e(String(item.price).replace('.', ','))}" inputmode="decimal"></label></div>`).join('');
-  const shopDialog = admin ? dialog('dlg-shop', 'Prijzen filament via Pr3nt', '/admin/filament/prijzen', `${shopRows}<div class="form-grid"><label class="field"><span>Nieuw materiaal <small>(optioneel)</small></span><input class="form-control" name="shopType" maxlength="60"></label><label class="field"><span>Prijs per spoel (€)</span><input class="form-control" name="shopPrice" inputmode="decimal"></label></div><div class="form-grid"><label class="field"><span>Verzendkosten Bambu Lab (€)</span><input class="form-control" name="shopShipping" value="${e(String(shop.shipping).replace('.', ','))}" inputmode="decimal"></label><label class="field"><span>Gratis verzending vanaf (€, 0 = nooit)</span><input class="form-control" name="shopFreeFrom" value="${e(String(shop.freeFrom).replace('.', ','))}" inputmode="decimal"></label><label class="field"><span>Marge (%)</span><input class="form-control" name="shopMargin" value="${e(String(shop.margin).replace('.', ','))}" inputmode="decimal"></label></div><p class="muted small">Producenten kunnen alleen deze materialen bestellen. Maak een prijs leeg om een materiaal te schrappen.</p>`, 'Prijzen opslaan') : '';
+  // Producenten zien alleen het totaal, niet de opbouw (inkoopprijs, verzending, marge).
+  // Daarom per materiaal en kleur de eindprijzen voor 1 t/m 20 spoelen; '' is de prijs zonder eigen kleurprijs.
+  const series = (type, color = '') => Array.from({ length: 20 }, (_, index) => shopQuote(shop, type, index + 1, color).amount);
+  const totals = Object.fromEntries(shop.items.map((item) => [item.type, Object.fromEntries([['', series(item.type)], ...shopColors(shop, item.type).map((entry) => [entry.color, series(item.type, entry.color)])])]));
+  // Kleuren: die Bambu Lab per materiaal verkoopt (data-for), plus de gewone kleuren voor materialen zonder kleurprijzen.
+  const shopColorNames = [...new Set(shop.colors.map((entry) => entry.color))];
+  const buyColors = [...new Set([...shopColorNames, ...colors])];
+  const forTypes = (color) => shop.items.filter((item) => shopColors(shop, item.type).some((entry) => entry.color === color)).map((item) => item.type).join('|');
+  const colorSelect = `<div class="field"><label for="f-buy-color"><span>Kleur</span></label><select class="form-select" id="f-buy-color" name="color" required data-shop-color>${buyColors.map((color) => `<option value="${e(color)}" data-for="${e(forTypes(color))}">${e(color)}</option>`).join('')}</select></div>`;
+  const buyFields = uniq(`<div class="form-grid" data-shop='${e(JSON.stringify(totals))}'>${optionSelect('type', 'Materiaal', shop.items.map((item) => item.type), { allowNew: false })}${colorSelect}<label class="field"><span>Aantal spoelen <small>(1 kg per spoel)</small></span><input class="form-control" name="kilos" type="number" min="1" max="20" value="1" required></label><label class="field"><span>Totaal <small>(incl. verzendkosten)</small></span><input class="form-control" value="" disabled data-shop-total></label></div>`);
+  const colorText = (type) => shopColors(shop, type).map((entry) => `${entry.color} ${String(entry.price).replace('.', ',')}`).join('\n');
+  const shopRows = shop.items.map((item) => `<div class="form-grid"><label class="field"><span>Materiaal</span><input class="form-control" name="shopType" value="${e(item.type)}" maxlength="60"></label><label class="field"><span>Bambu Lab-prijs per spoel (€) <small>(als een kleur geen eigen prijs heeft)</small></span><input class="form-control" name="shopPrice" value="${e(String(item.price).replace('.', ','))}" inputmode="decimal"></label><label class="field span-2"><span>Prijs per kleur <small>(één per regel, bijv. "Blauw 24,99")</small></span><textarea class="form-control" name="shopColors" rows="3">${e(colorText(item.type))}</textarea></label></div>`).join('');
+  const fetched = shop.fetchedAt ? `Laatst opgehaald bij Bambu Lab: ${new Date(shop.fetchedAt).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', dateStyle: 'medium', timeStyle: 'short' })}.` : 'Nog niet opgehaald bij Bambu Lab.';
+  const shopDialog = admin ? dialog('dlg-shop', 'Prijzen filament via Pr3nt', '/admin/filament/prijzen', `<div class="btn-row"><button class="btn" type="submit" formaction="/admin/filament/prijzen/ophalen" formnovalidate>Prijzen ophalen bij Bambu Lab</button><span class="muted small">${e(fetched)}</span></div>${shopRows}<div class="form-grid"><label class="field"><span>Nieuw materiaal <small>(optioneel)</small></span><input class="form-control" name="shopType" maxlength="60"></label><label class="field"><span>Prijs per spoel (€)</span><input class="form-control" name="shopPrice" inputmode="decimal"></label><input type="hidden" name="shopColors" value=""></div><div class="form-grid"><label class="field"><span>Verzendkosten Bambu Lab (€)</span><input class="form-control" name="shopShipping" value="${e(String(shop.shipping).replace('.', ','))}" inputmode="decimal"></label><label class="field"><span>Gratis verzending vanaf (€, 0 = nooit)</span><input class="form-control" name="shopFreeFrom" value="${e(String(shop.freeFrom).replace('.', ','))}" inputmode="decimal"></label><label class="field"><span>Marge (%)</span><input class="form-control" name="shopMargin" value="${e(String(shop.margin).replace('.', ','))}" inputmode="decimal"></label></div><p class="muted small">Ophalen zet per kleur de 1 kg-spoelprijs van de Bambu Lab-webshop hier neer. Je kunt alles daarna nog aanpassen. Producenten zien alleen het totaal.</p>`, 'Prijzen opslaan') : '';
   const dialogs = [
     dialog('dlg-use', 'Verbruik registreren', '/admin/filament/use', `${ownerField(me)}${filamentFields('Verbruikt (gram)')}${orderField}`, 'Verbruik opslaan'),
     producer
@@ -497,7 +506,11 @@ export function registerWorkViewRoutes(app) {
     const user = req.internalUser;
     const context = await adminContext(user);
     const charges = isProducer(user) ? (await readPayouts()).charges || [] : [];
-    const flash = req.query.sent === '1' ? 'Besteld. Je ziet hier wanneer Pr3nt het verstuurt; dan staat het ook in je voorraad.' : '';
+    const fetched = Number(req.query.bambu);
+    const flash = req.query.sent === '1' ? 'Besteld. Je ziet hier wanneer Pr3nt het verstuurt; dan staat het ook in je voorraad.'
+      : req.query.bambu === undefined || !isAdmin(user) ? ''
+      : fetched > 0 ? `${fetched} kleurprijzen opgehaald bij Bambu Lab.${req.query.mist ? ` Niet gevonden: ${String(req.query.mist).slice(0, 120)}. Vul die zelf in bij Prijzen.` : ''}`
+      : `Ophalen bij Bambu Lab lukte niet (${String(req.query.fout || '').slice(0, 120)}). Je ingevulde prijzen blijven staan; pas ze aan bij Prijzen.`;
     res.send(filamentPage({ context, user, saved: req.query.saved === '1', charges, flash }));
   });
 

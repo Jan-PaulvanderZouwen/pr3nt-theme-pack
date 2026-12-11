@@ -179,7 +179,7 @@ export function registerProducerViewRoutes(app) {
     const data = await readFilament();
     const color = canonicalOption(data, 'color', cleanText(req.body?.color === '__new' ? req.body?.colorNew : req.body?.color, 60));
     // Alleen de materialen die Pr3nt levert; de prijs rekent de server zelf uit.
-    const offer = shopQuote(data.shop, cleanText(req.body?.type, 60), req.body?.kilos);
+    const offer = shopQuote(data.shop, cleanText(req.body?.type, 60), req.body?.kilos, color);
     if (!color || !offer) return res.redirect('/admin/filament');
     await requestFilament(account, { color, type: offer.type, kilos: offer.kg, note: req.body?.note, amount: offer.amount });
     res.redirect('/admin/filament?sent=1');
