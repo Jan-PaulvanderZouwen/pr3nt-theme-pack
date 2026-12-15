@@ -9,7 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registerAdminRoutes, saveQuoteToInbox } from './admin.js';
+import { registerAdminRoutes, saveQuoteToInbox, readQuotes } from './admin.js';
+import { sessionUser, isProducer } from './myparcel.js';
+import { isMine, phaseOf } from './producers.js';
 import { registerSiteContentRoutes } from './sitecontent.js';
 import { registerPortalRoutes } from './portal.js';
 import { registerSelfServiceRoutes } from './selfservice.js';
@@ -393,6 +395,12 @@ app.get('/files/:quoteId/:fileName', async (req, res) => {
   const { quoteId, fileName } = req.params;
   const safeQuoteId = quoteId.replace(/[^a-zA-Z0-9_-]/g, '');
   const safeFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '');
+  // Een ingelogde producent mag via deze links alleen bestanden van zijn eigen, geaccepteerde orders halen.
+  const user = sessionUser(req);
+  if (isProducer(user)) {
+    const quote = (await readQuotes()).find((item) => item.id === safeQuoteId);
+    if (!quote || !isMine(user, quote) || phaseOf(quote) === 'new') return res.status(403).send('Dit bestand hoort niet bij een order van jou.');
+  }
   res.download(path.join(config.uploadDir, `${safeQuoteId}-${safeFileName}`));
 });
 
