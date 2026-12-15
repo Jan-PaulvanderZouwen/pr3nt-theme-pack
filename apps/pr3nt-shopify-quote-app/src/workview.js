@@ -9,11 +9,12 @@ import {
 import {
   adminContext, productionOrders, printHours, printerOf, nextFreeSlot, needsPlanning, isRush, lowStockGrams, statusText, wallMs,
 } from './ui/orders.js';
-import { isAdmin, isProducer, readSettings, chargedShipping, isPickup, fillTrackingFromMyParcel, sessionUser, startImpersonation, stopImpersonation } from './myparcel.js';
+import { isAdmin, isWorker, isProducer, readSettings, chargedShipping, isPickup, fillTrackingFromMyParcel, sessionUser, startImpersonation, stopImpersonation } from './myparcel.js';
 import { readQuotes, writeQuotes } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { sameUser, phaseOf, inProduction, canSee, isMine, producerFee, blockedReason, contactRule, producerConversation, offeredTo } from './producers.js';
 import { claimOrder } from './claims.js';
+import { filesBlock, fileVersions, findFile, sendStoredFile, sendZip } from './orderfiles.js';
 import { notifyProducerAccepted } from './producermail.js';
 import { readPayouts, balanceOf, isEarned, feeLine, availableFor } from './payouts.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
@@ -172,8 +173,10 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   ].join('');
   const requestPanel = `<section class="panel"><div class="panel-head"><h2>Aanvraag van ${e(first)}</h2>${quote.createdAt ? `<span class="muted small">${e(dateNl(quote.createdAt))}</span>` : ''}</div><div class="panel-body">${request || '<p class="muted small">De klant heeft geen extra toelichting gegeven.</p>'}</div></section>`;
   const files = (Array.isArray(quote.files) ? quote.files : []).filter((file) => file?.url);
+  const filesUrl = `${action}/bestanden`;
+  const canDownload = mine || isWorker(user);
   const fileList = files.length
-    ? (mine ? `<ul class="files">${files.map((file) => `<li class="file"><span class="file-ext">${e(String(file.originalName || file.url).split('.').pop().slice(0, 4).toUpperCase())}</span><div class="file-main"><strong>${e(file.originalName || 'Bestand')}</strong></div><div class="file-actions"><a class="btn btn-quiet" href="${e(file.url)}" download>Download</a></div></li>`).join('')}</ul>` : `<p class="muted small">${plural(files.length, 'bestand', 'bestanden')}. Downloaden kan na accepteren.</p>`)
+    ? (canDownload ? filesBlock(quote, { e, urlFor: (item) => `${filesUrl}/${item.key}`, zipUrl: `${filesUrl}.zip` }) : `<p class="muted small">${plural(fileVersions(quote).current.length, 'bestand', 'bestanden')} om te printen. Downloaden kan na accepteren.</p>`)
     : '<p class="muted small">Geen bestanden bij deze order.</p>';
   const feeState = isEarned(quote) ? '<p class="muted small">Verdiend: telt mee in je volgende uitbetaling. <a href="/admin/work/vergoeding">Bekijk vergoeding</a></p>' : phase === 'new' ? '<p class="muted small">Dit bedrag staat vast zodra je accepteert.</p>' : '<p class="muted small">Je verdient dit zodra de order verzonden is.</p>';
   const feePanel = `<section class="panel"><div class="panel-head"><h2>Vergoeding</h2><strong class="num">${fee.total ? euro(fee.total) : '-'}</strong></div><div class="panel-body"><dl class="spec"><dt>Printen</dt><dd>${euro(fee.print)}</dd>${fee.ship ? `<dt>Verzenden</dt><dd>${euro(fee.ship)} <span class="muted small">inpakken en wegbrengen; het label betaalt Pr3nt</span></dd><dt>Pakket</dt><dd>${e(packageOf(quote, settings).name)}</dd>` : '<dt>Verzenden</dt><dd class="muted">Niet nodig (afhalen of geen verzendkosten)</dd>'}</dl>${quote.producer && !isProducer(user) ? `<p class="muted small">Producent: ${e(producerName(quote.producer, settings))}</p>` : ''}${feeState}</div></section>`;
@@ -422,6 +425,23 @@ export function registerWorkViewRoutes(app) {
     const context = await adminContext(req.internalUser, { quotes });
     const flash = req.query.sent === '1' ? 'Bericht verstuurd. De klant ziet het in het portaal, met Pr3nt als afzender.' : req.query.accepted === '1' ? 'Geaccepteerd. Deze order is nu van jou.' : req.query.filament === '1' ? 'Let op: je filament lijkt niet genoeg voor deze order. Kijk hieronder wat er mist.' : '';
     res.send(orderPage({ quote, context, user: req.internalUser, flash }));
+  });
+
+  // Downloads: alleen voor wie de order heeft (eigen team, of de producent die hem accepteerde).
+  // Een producent kan zo nooit bestanden van een nieuwe of andermans order ophalen.
+  const mayDownload = (user, quote) => isWorker(user) || (isMine(user, quote) && phaseOf(quote) !== 'new');
+  app.get('/admin/work/orders/:id/bestanden.zip', teamOnly, async (req, res) => {
+    const { quote } = await findVisible(req);
+    if (!quote || !mayDownload(req.internalUser, quote)) return notFound(req, res);
+    const first = String(quote.name || '').trim().split(/\s+/)[0] || 'order';
+    return sendZip(res, fileVersions(quote).current, `pr3nt-${first}-${quote.id.replace(/^quote-/, '')}.zip`);
+  });
+  app.get('/admin/work/orders/:id/bestanden/:key', teamOnly, async (req, res) => {
+    const { quote } = await findVisible(req);
+    if (!quote || !mayDownload(req.internalUser, quote)) return notFound(req, res);
+    const item = findFile(quote, String(req.params.key || ''));
+    if (!item) return notFound(req, res);
+    return sendStoredFile(res, item);
   });
 
   // Accepteren is 'wie het eerst komt': twee lagen bescherming tegen dubbele orders.

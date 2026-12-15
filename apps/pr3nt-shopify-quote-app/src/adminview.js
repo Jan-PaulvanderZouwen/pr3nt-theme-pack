@@ -17,6 +17,7 @@ import { carriers, carrierOf, carrierName, trackingUrl } from './carriers.js';
 import { shippingOf } from './shippingcontext.js';
 import { quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent, money, fmt } from './vat.js';
 import { viewerScript, quoteFiles, fileName, fileExt } from './portalview.js';
+import { filesBlock, fileVersions, findFile } from './orderfiles.js';
 import { producerFee } from './producers.js';
 import { packageOptions, packageOf, pickupOption, shippingLineFor } from './packages.js';
 import { readReminderState, reminderEntry, reminderStatus } from './quotereminders.js';
@@ -216,7 +217,8 @@ function filesPanel(quote) {
     const noModel = quote.requestType === 'no_model';
     return `<section class="panel" aria-labelledby="files-title"><div class="panel-head"><h2 id="files-title">Bestanden</h2></div><div class="panel-body"><p class="empty">${noModel ? 'Deze klant heeft nog geen 3D-bestand. Beoordeel eerst of tekenen of aanpassen nodig is.' : 'Er zit geen bestand bij deze aanvraag.'}</p></div></section>`;
   }
-  const list = `<ul class="files">${files.map((file, index) => `<li class="file${index === 0 ? ' is-active' : ''}" data-file="${index}"><span class="file-ext">${e(fileExt(file))}</span><div class="file-main"><strong title="${e(fileName(file))}">${e(fileName(file))}</strong><small>${file.createdAt ? e(ago(file.createdAt)) : 'Bij aanvraag'}${file.uploadedBy === 'pr3nt' ? ' · van pr3nt' : ''}</small></div><div class="file-actions">${/\.(stl|obj)$/i.test(fileName(file)) ? `<button class="btn btn-quiet" type="button" data-preview="${index}">Bekijken</button>` : ''}<a class="btn btn-quiet" href="${e(file.url)}" download>Download</a></div></li>`).join('')}</ul>`;
+  const base = `/admin/work/orders/${encodeURIComponent(quote.id)}/bestanden`;
+  const list = filesBlock(quote, { e, urlFor: (item) => `${base}/${item.key}`, zipUrl: `${base}.zip`, toggleUrl: (item) => `/admin/quotes/${encodeURIComponent(quote.id)}/bestanden/${item.key}`, preview: true });
   const viewer = '<div class="viewer-wrap"><div class="viewer" id="viewer"><div class="viewer-msg">3D-voorbeeld wordt geladen</div></div><div class="viewer-tools" hidden><button class="btn btn-quiet" type="button" data-viewer="spin" aria-pressed="true">Draaien</button><button class="btn btn-quiet" type="button" data-viewer="reset">Beginpositie</button><button class="btn btn-quiet" type="button" data-viewer="full">Volledig scherm</button></div></div>';
   return `<section class="panel" aria-labelledby="files-title"><div class="panel-head"><h2 id="files-title">Bestanden</h2><span class="muted small">${plural(files.length, 'bestand', 'bestanden')}</span></div><div class="panel-body">${viewer}${list}</div></section>`;
 }
@@ -364,7 +366,7 @@ function detailPage({ quote, quotes, settings, user, context, saved, reminder })
   const main = `<div class="stack">${quoteEditor(quote, settings)}${messagesPanel(quote, settings)}${filesPanel(quote)}</div>`;
   const side = `<div class="stack">${customerPanel(quote, quotes)}${requestPanel(quote)}${paymentPanel(quote)}${shippingPanel(quote)}${productionPanel(quote, settings)}${morePanel(quote)}</div>`;
   const body = `${savedNotice(quote, saved)}${head}<div class="detail-status">${statusBar(quote)}${nextStep(quote, settings, reminder)}</div><div class="detail-layout">${main}${side}</div>${savebar}`;
-  return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body, scripts: viewerScript(quote) });
+  return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body, scripts: viewerScript(quote, { first: fileVersions(quote).current[0]?.index }) });
 }
 
 function notFoundPage(user, context) {
@@ -405,6 +407,18 @@ export function registerAdminViewRoutes(app) {
   app.get('/admin/archive', admin, async (req, res) => {
     const context = await adminContext(req.internalUser);
     res.send(archivePage({ quotes: context.quotes, user: req.internalUser, context }));
+  });
+
+  // Wel/niet printen per bestand: stuurt bij wat producenten als 'te printen' zien.
+  app.post('/admin/quotes/:id/bestanden/:key', admin, async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = quotes.find((item) => item.id === req.params.id && !item.archivedAt);
+    const item = quote && findFile(quote, String(req.params.key || ''));
+    if (!item || !Array.isArray(quote.files)) return res.status(404).send('Bestand niet gevonden');
+    item.file.print = req.body?.print === 'yes' ? 'yes' : 'no';
+    item.file.printSetAt = new Date().toISOString();
+    await writeQuotes(quotes);
+    return res.redirect(`/admin/quotes/${encodeURIComponent(quote.id)}#files-title`);
   });
 
   app.get('/admin/quotes/:id', admin, async (req, res) => {
