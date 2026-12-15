@@ -322,8 +322,8 @@ export function filamentColor(name = '') {
   return match ? match[1] : 0x9aa3ac;
 }
 
-export function viewerScript(quote, { first } = {}) {
-  const files = quoteFiles(quote).map((file, index) => ({ index, name: fileName(file), url: file.url }));
+export function viewerScript(quote, { first, urlFor } = {}) {
+  const files = quoteFiles(quote).map((file, index) => ({ index, name: fileName(file), url: urlFor ? urlFor(file) : file.url }));
   if (!files.length) return '';
   const config = { files, first: Number.isInteger(first) ? first : -1, color: filamentColor(quote.color) };
   return `<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script><script type="module">

@@ -14,7 +14,8 @@ import { readQuotes, writeQuotes } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { sameUser, phaseOf, inProduction, canSee, isMine, producerFee, blockedReason, contactRule, producerConversation, offeredTo } from './producers.js';
 import { claimOrder } from './claims.js';
-import { filesBlock, fileVersions, findFile, sendStoredFile, sendZip } from './orderfiles.js';
+import { filesBlock, fileVersions, findFile, fileKey, sendStoredFile, sendZip } from './orderfiles.js';
+import { viewerScript } from './portalview.js';
 import { notifyProducerAccepted } from './producermail.js';
 import { readPayouts, balanceOf, isEarned, feeLine, availableFor } from './payouts.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
@@ -175,8 +176,13 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const files = (Array.isArray(quote.files) ? quote.files : []).filter((file) => file?.url);
   const filesUrl = `${action}/bestanden`;
   const canDownload = mine || isWorker(user);
+  // 3D-voorbeeld zoals de klant het ziet, alleen voor wie de bestanden mag downloaden. Laadt via de beveiligde downloadroute.
+  const versions = fileVersions(quote);
+  const hasPreview = canDownload && versions.all.some((item) => /\.(stl|obj)$/i.test(item.name));
+  const viewerHtml = '<div class="viewer-wrap"><div class="viewer" id="viewer"><div class="viewer-msg">3D-voorbeeld wordt geladen</div></div><div class="viewer-tools" hidden><button class="btn btn-quiet" type="button" data-viewer="spin" aria-pressed="true">Draaien</button><button class="btn btn-quiet" type="button" data-viewer="reset">Beginpositie</button><button class="btn btn-quiet" type="button" data-viewer="full">Volledig scherm</button></div></div>';
+  const scripts = hasPreview ? viewerScript(quote, { first: (versions.current.find((item) => /\.(stl|obj)$/i.test(item.name)) || versions.current[0])?.index, urlFor: (file) => `${filesUrl}/${fileKey(file)}` }) : '';
   const fileList = files.length
-    ? (canDownload ? filesBlock(quote, { e, urlFor: (item) => `${filesUrl}/${item.key}`, zipUrl: `${filesUrl}.zip` }) : `<p class="muted small">${plural(fileVersions(quote).current.length, 'bestand', 'bestanden')} om te printen. Downloaden kan na accepteren.</p>`)
+    ? (canDownload ? `${hasPreview ? viewerHtml : ''}${filesBlock(quote, { e, urlFor: (item) => `${filesUrl}/${item.key}`, zipUrl: `${filesUrl}.zip`, preview: hasPreview })}` : `<p class="muted small">${plural(fileVersions(quote).current.length, 'bestand', 'bestanden')} om te printen. Downloaden kan na accepteren.</p>`)
     : '<p class="muted small">Geen bestanden bij deze order.</p>';
   const feeState = isEarned(quote) ? '<p class="muted small">Verdiend: telt mee in je volgende uitbetaling. <a href="/admin/work/vergoeding">Bekijk vergoeding</a></p>' : phase === 'new' ? '<p class="muted small">Dit bedrag staat vast zodra je accepteert.</p>' : '<p class="muted small">Je verdient dit zodra de order verzonden is.</p>';
   const feePanel = `<section class="panel"><div class="panel-head"><h2>Vergoeding</h2><strong class="num">${fee.total ? euro(fee.total) : '-'}</strong></div><div class="panel-body"><dl class="spec"><dt>Printen</dt><dd>${euro(fee.print)}</dd>${fee.ship ? `<dt>Verzenden</dt><dd>${euro(fee.ship)} <span class="muted small">inpakken en wegbrengen; het label betaalt Pr3nt</span></dd><dt>Pakket</dt><dd>${e(packageOf(quote, settings).name)}</dd>` : '<dt>Verzenden</dt><dd class="muted">Niet nodig (afhalen of geen verzendkosten)</dd>'}</dl>${quote.producer && !isProducer(user) ? `<p class="muted small">Producent: ${e(producerName(quote.producer, settings))}</p>` : ''}${feeState}</div></section>`;
@@ -196,7 +202,7 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const chat = mine ? `<section class="panel" id="gesprek"><div class="panel-head"><h2>Contact met ${e(first)}</h2></div><div class="panel-body"><p class="callout"><strong>Je bent Pr3nt</strong>${e(contactRule)}</p><div class="thread">${thread}</div><form method="post" action="${action}/message" class="form"><label class="field"><span>Bericht aan ${e(first)} <small>(komt in het klantportaal, afzender Pr3nt)</small></span><textarea name="text" required maxlength="2000" data-autosize>${e(draft)}</textarea></label><div class="btn-row"><button class="btn btn-dark" type="submit">Versturen</button></div></form></div></section>` : '';
   const head = pageHead({ eyebrow: `<a href="/admin/work">Productie</a>`, title: e(orderTitle(quote, user)), text: `<span class="mono">${e(quote.id)}</span> · ${e(statusText(quote))}` });
   const body = `${flash ? notice(flash, /niet|mag/i.test(flash) ? 'warn' : '') : ''}${head}${nextPanel}<div class="grid-2"><div class="stack"><section class="panel"><div class="panel-head"><h2>Wat moet er geprint worden</h2></div><div class="panel-body">${spec}</div></section>${requestPanel}<section class="panel"><div class="panel-head"><h2>Bestanden</h2></div><div class="panel-body">${fileList}</div></section></div><div class="stack">${feePanel}${chat}</div></div>`;
-  return renderAdmin({ title: orderTitle(quote, user), user, active: 'work', context, body });
+  return renderAdmin({ title: orderTitle(quote, user), user, active: 'work', context, body, scripts });
 }
 
 // ---------- Filament ----------
