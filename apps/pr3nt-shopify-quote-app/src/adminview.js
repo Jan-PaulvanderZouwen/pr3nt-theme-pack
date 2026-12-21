@@ -67,7 +67,7 @@ function orderRow(quote, tab) {
   const search = [quote.name, quote.email, quote.id, quote.webshopOrderId, quote.material, quote.color, quote.phone, quote.source === 'webshop' ? 'webshop' : ''].filter(Boolean).join(' ').toLowerCase();
   const reply = waitsForReply(quote) ? '<span class="msg-flag">Nieuw bericht</span>' : '';
   const rush = isRush(quote) && !['shipped', 'delivered'].includes(quote.status) ? '<em class="tag-rush">Spoed</em>' : '';
-  const shop = quote.source === 'webshop' ? '<em class="tag-shop">Webshop</em>' : '';
+  const shop = quote.source === 'webshop' ? '<em class="tag-shop">Webshop</em>' : quote.source === 'manual' ? '<em class="tag-shop">Zelf ingevoerd</em>' : '';
   return `<a class="order-row${rush ? ' is-rush' : ''}" href="/admin/quotes/${encodeURIComponent(quote.id)}" data-groups="${groupList.join(' ')}" data-search="${e(search)}"${groupList.includes(tab) ? '' : ' hidden'}><span class="order-who"><span class="avatar sm" aria-hidden="true">${e(initials(quote.name))}</span><span><strong>${e(quote.name || 'Onbekend')}</strong><small class="mono">${e(quote.id)}</small></span></span><span class="order-what">${dot(quote.color)}<span>${e([quote.material, quote.color].filter(Boolean).join(' · ') || 'Print')}</span>${shop}${rush}</span><span class="order-status">${statusPill(quote)}${reply}</span><span class="order-amount num">${total > 0 ? euro(total) : '<span class="muted">Nog geen prijs</span>'}</span><span class="order-when">${e(ago(lastActivity(quote)))}</span><span class="order-go" aria-hidden="true">→</span></a>`;
 }
 
@@ -128,7 +128,7 @@ function ordersPage({ quotes, user, context, tab, flash }) {
     eyebrow: new Date().toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam', weekday: 'long', day: 'numeric', month: 'long' }),
     title: `${greeting()}${name ? `, ${e(name)}` : ''}`,
     text: e(summaryLine(active) + monthLine(quotes)),
-    actions: `<label class="search"><span class="sr-only">Zoeken</span><input type="search" placeholder="Zoek op naam, mail of ordernummer" data-search-input autocomplete="off"><kbd class="kbd-hint">/</kbd></label>`,
+    actions: `<label class="search"><span class="sr-only">Zoeken</span><input type="search" placeholder="Zoek op naam, mail of ordernummer" data-search-input autocomplete="off"><kbd class="kbd-hint">/</kbd></label><a class="btn btn-dark" href="/admin/orders/nieuw">+ Nieuwe order</a>`,
   });
   const list = active.length
     ? `<section class="panel orders" aria-label="Orders">${tabBar}<div class="order-list" data-order-list><div class="order-row order-head" aria-hidden="true"><span>Klant</span><span>Print</span><span>Status</span><span>Bedrag</span><span>Laatste actie</span><span></span></div>${rows}<p class="empty order-empty" data-order-empty hidden>Niks gevonden. Probeer een andere naam of een ordernummer.</p></div></section>`
