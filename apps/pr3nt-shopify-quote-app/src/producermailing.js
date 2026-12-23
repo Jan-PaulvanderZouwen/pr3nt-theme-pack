@@ -1,14 +1,14 @@
 // Beheer › Mailing: één mail aan alle (of een paar) producenten, bijvoorbeeld voor een vraag of een custom opdracht.
 // Iedere producent krijgt een eigen mail (niemand ziet de adressen van de anderen). Antwoorden komen bij Pr3nt binnen.
 // De mail is bewust een gewone, persoonlijke mail zonder huisstijlkaart. Verstuurde mailings staan in data/producer-mailings.json.
-import { readFile, writeFile, mkdir, rename, readdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { readSettings } from './myparcel.js';
-import { mailFrom, transactionalMailOptions } from './mailutils.js';
+import { transactionalMailOptions } from './mailutils.js';
 import { e } from './ui/layout.js';
 import { adminOnly, renderAdmin, pageHead, notice, emptyState, ago, plural, displayName } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
@@ -18,8 +18,17 @@ const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const logFile = path.join(dataDir, 'producer-mailings.json');
 const filesDir = path.join(dataDir, 'mailing-files');
 const maxFiles = 5;
-const maxFileMb = 10;
-const replyAddress = () => process.env.MAIL_TO || 'bestellingen@pr3nt.nl';
+// Zelfde grens als voor offerte-uploads, zodat de webserver (nginx) het ook al toelaat.
+const maxFileMb = Math.max(10, Number(process.env.MAILING_MAX_FILE_MB || process.env.MAX_FILE_SIZE_MB || 50) || 50);
+// Mailservers weigeren vaak alles boven ~20 MB. Wordt het samen groter, dan sturen we downloadlinks in plaats van bijlagen.
+const maxAttachMb = Math.max(1, Number(process.env.MAILING_ATTACH_MB || 18) || 18);
+// Mailings gaan van en naar info@pr3nt.nl, zodat antwoorden in die inbox binnenkomen.
+const replyAddress = () => process.env.MAILING_REPLY_TO || 'info@pr3nt.nl';
+const mailingFrom = () => {
+  const value = process.env.MAILING_FROM || 'info@pr3nt.nl';
+  return value.includes('<') ? value : `${process.env.MAILING_FROM_NAME || 'Pr3nt'} <${value}>`;
+};
+const baseUrl = () => String(process.env.APP_BASE_URL || 'https://app.pr3nt.nl').replace(/\/$/, '');
 
 const firstName = (name = '') => String(name || '').trim().split(/\s+/)[0] || '';
 const addressOf = (account) => account?.email || (/@/.test(account?.username || '') ? account.username : '');
@@ -28,8 +37,11 @@ const safeId = (value = '') => (/^[a-z0-9-]{8,40}$/i.test(String(value)) ? Strin
 let transport;
 function mailer() {
   if (transport) return transport;
+  // Eigen inlog voor info@pr3nt.nl als die er is (MAILING_SMTP_USER/PASS); anders de gewone mailbox van de app.
+  const user = process.env.MAILING_SMTP_USER || process.env.SMTP_USER;
+  const pass = process.env.MAILING_SMTP_USER ? process.env.MAILING_SMTP_PASS : process.env.SMTP_PASS;
   if (process.env.MAIL_TRANSPORT === 'json') transport = nodemailer.createTransport({ jsonTransport: true });
-  else transport = nodemailer.createTransport({ host: process.env.SMTP_HOST || 'smtp.transip.email', port: Number(process.env.SMTP_PORT || 465), secure: String(process.env.SMTP_SECURE || 'true') === 'true', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
+  else transport = nodemailer.createTransport({ host: process.env.MAILING_SMTP_HOST || process.env.SMTP_HOST || 'smtp.transip.email', port: Number(process.env.SMTP_PORT || 465), secure: String(process.env.SMTP_SECURE || 'true') === 'true', auth: { user, pass } });
   return transport;
 }
 
@@ -67,7 +79,9 @@ async function draftFiles(draftId) {
   if (!safeId(draftId)) return [];
   try {
     const names = (await readdir(path.join(filesDir, draftId))).sort();
-    return names.map((stored) => ({ stored, name: stored.replace(/^\d+-/, ''), path: path.join(filesDir, draftId, stored) }));
+    const list = names.map((stored) => ({ stored, name: stored.replace(/^\d+-/, ''), path: path.join(filesDir, draftId, stored) }));
+    for (const file of list) file.size = (await stat(file.path)).size;
+    return list.map((file) => ({ ...file, url: `${baseUrl()}/mailing-bestand/${draftId}/${encodeURIComponent(file.stored)}` }));
   } catch { return []; }
 }
 
@@ -96,16 +110,20 @@ export function plainMailHtml(text = '') {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1d2125">${paragraphs}</div>`;
 }
 
+const mb = (bytes) => `${(bytes / 1048576).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB`;
+const tooBigToAttach = (files) => files.reduce((sum, file) => sum + (file.size || 0), 0) > maxAttachMb * 1048576;
+
 async function sendOne({ to, subject, body, files, producer, entity }) {
-  const text = personalize(body, producer);
+  const links = tooBigToAttach(files);
+  const text = personalize(body, producer) + (links && files.length ? `\n\nBestanden downloaden:\n${files.map((file) => `${file.name} (${mb(file.size)}): ${file.url}`).join('\n')}` : '');
   await mailer().sendMail(transactionalMailOptions({
-    from: mailFrom(),
+    from: mailingFrom(),
     to,
     replyTo: replyAddress(),
     subject,
     html: plainMailHtml(text),
     text,
-    attachments: files.map((file) => ({ filename: file.name, path: file.path })),
+    attachments: links ? [] : files.map((file) => ({ filename: file.name, path: file.path })),
     entityRefId: entity,
   }));
   if (process.env.MAIL_TRANSPORT === 'json') console.log(`[mailing] ${to} · ${subject}`);
@@ -123,16 +141,16 @@ function composePage({ user, context, producers, draft = {}, files = [], mailing
   }).join('');
   const reachable = producers.filter((producer) => producer.email).length;
   const toggles = reachable > 1 ? '<div class="btn-row"><button class="btn btn-quiet btn-sm" type="button" data-pick="all">Iedereen</button><button class="btn btn-quiet btn-sm" type="button" data-pick="none">Niemand</button></div>' : '';
-  const fileList = files.length ? `<ul class="request-list">${files.map((file) => `<li class="request"><span><strong>${e(file.name)}</strong></span><label class="check"><input type="checkbox" name="dropFile" value="${e(file.stored)}"><span><small>weghalen</small></span></label></li>`).join('')}</ul>` : '';
+  const fileList = files.length ? `<ul class="request-list">${files.map((file) => `<li class="request"><span><strong>${e(file.name)}</strong><small>${e(mb(file.size))}</small></span><label class="check"><input type="checkbox" name="dropFile" value="${e(file.stored)}"><span><small>weghalen</small></span></label></li>`).join('')}</ul>` : '';
 
   const form = `<form method="post" action="/admin/producenten/mailing" enctype="multipart/form-data" class="grid-2" data-mailing>
 <input type="hidden" name="concept" value="${e(draft.id || '')}">
 <section class="panel"><div class="panel-head"><h2>Bericht</h2></div><div class="panel-body">
-<label class="field"><span>Onderwerp</span><input class="form-control" name="subject" value="${e(draft.subject || '')}" required maxlength="160" placeholder="Bijvoorbeeld: Wie kan 40 stuks in PETG printen?"></label>
+<label class="field"><span>Onderwerp</span><input class="form-control" name="subject" value="${e(draft.subject || '')}" required maxlength="160"></label>
 <label class="field"><span>Tekst <small>({naam} wordt de voornaam van de producent)</small></span><textarea class="form-control" name="body" rows="11" required maxlength="20000">${e(draft.body ?? defaultBody(user))}</textarea></label>
-<label class="field"><span>Bijlagen <small>(optioneel, max ${maxFiles} en ${maxFileMb} MB per stuk)</small></span><input class="form-control" type="file" name="files" multiple></label>
+<label class="field"><span>Bijlagen <small>(max ${maxFiles}, tot ${maxFileMb} MB per stuk)</small></span><input class="form-control" type="file" name="files" multiple></label>
 ${fileList}
-<p class="muted small">Elke producent krijgt een eigen mail. Antwoorden komen binnen op ${e(replyAddress())}.</p>
+${files.length && tooBigToAttach(files) ? `<p class="muted small">Samen groter dan ${maxAttachMb} MB: de bestanden gaan als downloadlink in de mail mee.</p>` : ''}
 <div class="btn-row"><button class="btn btn-dark" type="submit" name="action" value="send" data-send-label>Versturen</button><button class="btn" type="submit" name="action" value="test" formnovalidate>Testmail naar mezelf</button></div>
 </div></section>
 <section class="panel"><div class="panel-head"><h2>Aan</h2><span class="muted small" data-pick-count></span></div><div class="panel-body">${producers.length ? `${toggles}<div class="stack">${rows}</div>` : emptyState('Nog geen producenten', 'Keur eerst een aanmelding goed bij Producenten.')}</div></section>
@@ -144,7 +162,7 @@ ${fileList}
   }).join('');
   const historyPanel = history ? `<section class="panel"><div class="panel-head"><h2>Eerder verstuurd</h2></div><div class="panel-body"><ul class="request-list">${history}</ul></div></section>` : '';
 
-  const head = pageHead({ eyebrow: 'Beheer', title: 'Mailing aan producenten', text: 'Voor een vraag, een custom opdracht of nieuws voor iedereen.', actions: '<a class="btn btn-quiet" href="/admin/website/producenten">Producenten</a>' });
+  const head = pageHead({ title: 'Mailing aan producenten', actions: '<a class="btn btn-quiet" href="/admin/website/producenten">Producenten</a>' });
   const script = `<script>(function(){var form=document.querySelector('[data-mailing]');if(!form)return;var boxes=[].slice.call(form.querySelectorAll('input[name="to"]:not([disabled])'));var count=form.querySelector('[data-pick-count]');var send=form.querySelector('[data-send-label]');function update(){var n=boxes.filter(function(b){return b.checked}).length;if(count)count.textContent=n+' gekozen';if(send){send.textContent=n?'Versturen naar '+n+(n===1?' producent':' producenten'):'Versturen';send.disabled=!n;}}boxes.forEach(function(b){b.addEventListener('change',update)});[].slice.call(form.querySelectorAll('[data-pick]')).forEach(function(btn){btn.addEventListener('click',function(){boxes.forEach(function(b){b.checked=btn.getAttribute('data-pick')==='all'});update();})});form.addEventListener('submit',function(ev){var by=ev.submitter;if(by&&by.value==='send'){var n=boxes.filter(function(b){return b.checked}).length;if(!window.confirm('Deze mail nu versturen naar '+n+(n===1?' producent':' producenten')+'?'))ev.preventDefault();}});update();})();</script>`;
   const body = `${warn ? notice(warn, 'warn') : flash ? notice(flash, 'party') : ''}${head}${form}${historyPanel}`;
   return renderAdmin({ title: 'Mailing', user, active: 'mailing', context, body, scripts: script });
@@ -189,6 +207,16 @@ export function registerProducerMailingRoutes(app) {
     const flash = req.query.verstuurd ? `Verstuurd naar ${plural(Number(req.query.verstuurd) || 0, 'producent', 'producenten')}.` : '';
     const warn = req.query.mislukt ? `${req.query.mislukt} mail(s) niet gelukt. Kijk bij Eerder verstuurd voor de details.` : '';
     await show(req, res, { draft, flash, warn });
+  });
+
+  // Downloadlink voor grote bijlagen. De map heet naar een willekeurige UUID, dus de link is niet te raden.
+  app.get('/mailing-bestand/:id/:file', async (req, res) => {
+    const id = safeId(req.params.id);
+    const file = path.basename(String(req.params.file || ''));
+    if (!id || !file) return res.status(404).send('Niet gevonden');
+    const full = path.join(filesDir, id, file);
+    try { await stat(full); } catch { return res.status(404).send('Niet gevonden'); }
+    return res.download(full, file.replace(/^\d+-/, ''));
   });
 
   app.get('/admin/producenten/mailing/:id', admin, async (req, res) => {
