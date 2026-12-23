@@ -345,7 +345,7 @@ export function runAutoQuote(quoteId, options = {}) {
 }
 
 // Voor het aanvraagformulier: reken meteen, wacht hooguit even, en geef de prijs terug als die er is.
-export async function priceForRequest(quoteId, { waitMs = 45_000 } = {}) {
+export async function priceForRequest(quoteId, { waitMs = 35_000 } = {}) {
   const timeout = new Promise((resolve) => setTimeout(() => resolve('later'), waitMs).unref?.());
   const result = await Promise.race([runAutoQuote(quoteId).catch((error) => { console.warn(`[offerte] direct berekenen ${quoteId} mislukt:`, error.message); return null; }), timeout]);
   if (result === 'later') return { status: 'later', message: 'We rekenen je prijs nog uit. Je krijgt hem binnen een paar minuten per mail.' };
