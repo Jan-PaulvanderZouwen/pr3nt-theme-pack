@@ -642,10 +642,14 @@ dialog .panel-head h2 { font-size: 18px; }
 .viewer-tools [aria-pressed="true"] { color: var(--ink); background: var(--soft); }
 .viewer-hint { font-size: 12.5px; color: var(--muted); margin-top: -4px; }
 .viewer-wrap:fullscreen { background: var(--paper); padding: 16px; grid-template-rows: 1fr; }
-.viewer-size { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 0; font-size: 13px; color: var(--muted); }
-.viewer-size strong { font-family: var(--f-mono); font-size: 13.5px; color: var(--ink); font-weight: 600; }
-.viewer-size.is-warn { color: var(--orange-ink); }
-.viewer-size.is-warn strong { color: var(--orange-ink); }
+.viewer { position: relative; }
+.viewer-cube { position: absolute; top: 10px; right: 10px; width: 92px; height: 92px; cursor: grab; touch-action: none; }
+.viewer-cube:active { cursor: grabbing; }
+.viewer-size { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: baseline; margin: 2px 0 0; }
+.viewer-dim { display: inline-flex; gap: 6px; align-items: baseline; }
+.viewer-dim small { font-size: 12.5px; color: var(--muted); }
+.viewer-dim strong { font-family: var(--f-mono); font-size: 15px; color: var(--ink); font-weight: 600; }
+.viewer-fit { font-size: 13px; font-weight: 600; color: var(--orange-ink); }
 .print-settings { margin-top: 4px; }
 .viewer-wrap:fullscreen .viewer { height: 100%; }
 .nozzle { position: relative; width: 64px; height: 30px; }

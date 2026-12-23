@@ -387,3 +387,14 @@ h3 { font-size: 14px; }
 dialog[id^="dlg-done-"] { text-align: left; max-width: 460px; }
 dialog[id^="dlg-done-"] form.panel-body { display: grid; gap: 12px; padding: 14px 16px 16px; }
 dialog[id^="dlg-done-"] p { margin: 0; }
+
+/* Nieuwe order accepteren: titel, vergoeding en voorraad links, knop rechts */
+.next-accept .next-main { flex-wrap: nowrap; }
+.next-accept .accept-info { display: grid; gap: 4px; min-width: 0; }
+.next-accept .accept-info p { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; font-size: 13.5px; }
+.next-accept .accept-info strong { color: #fff; }
+.accept-stock.is-ok { color: #7EE2B8; }
+.accept-stock.is-warn { color: #FFB07A; }
+.accept-stock a { color: inherit; }
+.next-accept form { flex: none; }
+@media (max-width: 560px) { .next-accept .next-main { flex-wrap: wrap; } .next-accept form, .next-accept .btn { width: 100%; } }
