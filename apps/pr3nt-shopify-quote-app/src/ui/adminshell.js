@@ -217,7 +217,7 @@ function navGroups(user, env, counts = {}) {
       ['work', '/admin/work', 'Productie', counts.work, 'work'],
       ['p-pay', '/admin/work/vergoeding', 'Vergoeding', 0, 'money'],
       ['p-stats', '/admin/work/statistieken', 'Statistieken'],
-      ['p-filament', '/admin/work/filament', 'Filament', 0, 'filament'],
+      ['p-filament', '/admin/filament', 'Filament', 0, 'filament'],
       ['p-account', '/admin/work/account', 'Account'],
     ]]];
   }
@@ -289,10 +289,17 @@ function bottomNav(groups, active) {
   return `<nav class="bottom-nav" aria-label="Snel naar" data-live-bottom>${links}<button type="button" data-bs-toggle="offcanvas" data-bs-target="#admin-menu" aria-controls="admin-menu">${icon('menu')}<span>Menu</span></button></nav>`;
 }
 
+// Balk bovenin als de admin meekijkt in het account van een producent of medewerker.
+function impersonationBar(user) {
+  if (!user?.imp?.username) return '';
+  const role = isProducer(user) ? 'producent' : 'medewerker';
+  return `<div class="imp-bar" role="status"><span>Je kijkt mee als <strong>${e(displayName(user) || user.username)}</strong> (${role}). Wat je hier doet, gebeurt echt in dit account.</span><form method="post" action="/admin/meekijken/stop"><button class="btn btn-sm btn-light" type="submit">Terug naar beheer</button></form></div>`;
+}
+
 export function renderAdmin({ title, user, active, body, context = {}, scripts = '' }) {
   const env = isProducer(user) ? 'production' : environmentOf(active);
   const groups = navGroups(user, env, context.counts || {});
-  const page = `${topbar(user, env)}<div class="admin env-${env}">${sidebar(user, active, env, groups, context)}<main class="admin-main" id="main">${body}</main></div>${bottomNav(groups, active)}`;
+  const page = `${impersonationBar(user)}${topbar(user, env)}<div class="admin env-${env}">${sidebar(user, active, env, groups, context)}<main class="admin-main" id="main">${body}</main></div>${bottomNav(groups, active)}`;
   return renderDocument({ title, bodyClass: `is-admin env-${env}`, body: page, scripts: `<script src="/assets/portal.js?v=${assetVersion}" defer></script><script src="/assets/admin.js?v=${assetVersion}" defer></script>${scripts}` });
 }
 

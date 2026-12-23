@@ -1,11 +1,14 @@
-// Het producentendashboard: Overzicht, Vergoeding, Statistieken, Filament en Account.
+// Het producentendashboard: Overzicht, Vergoeding, Statistieken en Account. Filament staat in workview.js (/admin/filament).
 // Productie zelf (accepteren, klaar melden, verzenden) staat in workview.js.
 import { e } from './ui/layout.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, greeting, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
-import { inProduction, phaseOf, offeredTo, producerFee, accountOf } from './producers.js';
-import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament, filamentPricePerKg } from './payouts.js';
+import { inProduction, phaseOf, offeredTo, producerFee, accountOf, sameUser } from './producers.js';
+import { readFilament, canonicalOption, shopQuote } from './filament.js';
+import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament, availableFor, setChargePayment } from './payouts.js';
+import { createMolliePayment } from './mollie.js';
+import { notifyFilamentOrder } from './producermail.js';
 
 const money = (value) => { const number = Number(String(value ?? '0').replace(',', '.')); return Number.isFinite(number) ? number : 0; };
 const dateText = (value) => (value ? new Date(value).toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -26,6 +29,8 @@ async function load(user) {
   const account = accountOf(user, context.settings) || { username: user.username, name: user.name };
   return { context, payouts, account, balance: balanceOf(user.username, context.quotes, payouts) };
 }
+
+export const hasAddress = (account = {}) => Boolean(String(account.street || '').trim() && String(account.postalCode || '').trim() && String(account.city || '').trim());
 
 // Wat moet de producent nog regelen? Dat staat bovenaan.
 function setupNotices(account) {
@@ -96,24 +101,29 @@ function monthKeys(count = 6) {
 const monthName = (key) => new Date(`${key}-15T12:00:00Z`).toLocaleDateString('nl-NL', { month: 'short' }).replace('.', '');
 
 function statsPage({ context, user }) {
-  const mine = context.quotes.filter((quote) => quote.producer === user.username);
+  const mine = context.quotes.filter((quote) => sameUser(quote.producer, user.username));
   const done = mine.filter(isEarned);
   const months = monthKeys(6).map((key) => { const list = done.filter((quote) => earnedAt(quote).slice(0, 7) === key); return { key, count: list.length, amount: list.reduce((sum, quote) => sum + feeLine(quote).total, 0) }; });
   const max = Math.max(1, ...months.map((month) => month.amount));
   const thisMonth = months[months.length - 1];
   const lastMonth = months[months.length - 2];
   const delta = lastMonth.amount > 0 ? Math.round(((thisMonth.amount - lastMonth.amount) / lastMonth.amount) * 100) : null;
+  // Geprint = klaar gemeld of verzonden, ook als het pakket nog niet weg is (verdiend telt pas bij verzenden).
+  const printedAt = (quote) => String(quote.readyAt || quote.shippedAt || quote.deliveredAt || (isEarned(quote) ? earnedAt(quote) : '') || '');
+  const printed = mine.filter((quote) => ['ready_to_ship', 'shipped', 'delivered'].includes(quote.status) || isEarned(quote));
+  const printedNow = printed.filter((quote) => printedAt(quote).slice(0, 7) === thisMonth.key);
   const lead = done.map((quote) => (new Date(quote.readyAt || quote.shippedAt) - new Date(quote.producerAcceptedAt)) / 3600000).filter((hours) => Number.isFinite(hours) && hours >= 0).sort((a, b) => a - b);
   const median = lead.length ? lead[Math.floor(lead.length / 2)] : null;
   const leadText = median === null ? '-' : median < 24 ? `${Math.max(1, Math.round(median))} uur` : `${(median / 24).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} dagen`;
   const ratings = done.map((quote) => money(quote.review?.rating)).filter((rating) => rating > 0);
-  const rating = ratings.length ? (ratings.reduce((sum, value) => sum + value, 0) / ratings.length).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) : '-';
+  const rating = ratings.length ? (ratings.reduce((sum, value) => sum + value, 0) / ratings.length).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) : '';
   const hours = done.reduce((sum, quote) => sum + printHours(quote), 0);
+  const hoursNow = printedNow.reduce((sum, quote) => sum + printHours(quote), 0);
   const kpis = `<section class="kpis kpis-4">${[
-    kpi('Deze maand', e(euro(thisMonth.amount)), delta === null ? plural(thisMonth.count, 'order', 'orders') : `${delta >= 0 ? '+' : ''}${delta}% t.o.v. vorige maand`, 0),
-    kpi('Orders geleverd', String(done.length), `${e(hoursText(hours))} geprint`, 1),
-    kpi('Accepteren tot klaar', e(leadText), 'mediaan', 2),
-    kpi('Klantbeoordeling', e(rating), ratings.length ? `${plural(ratings.length, 'review', 'reviews')}` : 'nog geen reviews', 3),
+    kpi('Geprint deze maand', String(printedNow.length), printedNow.length ? `${e(hoursText(hoursNow))} printtijd` : 'Klaar gemeld of verzonden', 0),
+    kpi('Verdiend deze maand', e(euro(thisMonth.amount)), delta === null ? `${plural(thisMonth.count, 'order', 'orders')} verzonden` : `${delta >= 0 ? '+' : ''}${delta}% t.o.v. vorige maand`, 1),
+    kpi('Orders geleverd', String(done.length), `${e(hoursText(hours))} geprint${rating ? ` · ★ ${e(rating)}` : ''}`, 2),
+    kpi('Accepteren tot klaar', e(leadText), 'mediaan', 3),
   ].join('')}</section>`;
   const chart = `<div class="bars" style="grid-template-columns:repeat(6,minmax(0,1fr))" role="img" aria-label="Verdiend per maand">${months.map((month, index) => `<div class="bar-col" style="--i:${index}"><div class="bar-pair"><i class="bar-b" style="--h:${(month.amount / max) * 100}%" title="${e(euro(month.amount))} · ${month.count} orders"></i></div><span>${e(monthName(month.key))}</span></div>`).join('')}</div><p class="legend"><span class="key-b">Verdiend per maand</span>${thisMonth.count ? `<span class="muted">${plural(thisMonth.count, 'order', 'orders')} deze maand</span>` : ''}</p>`;
   const tally = new Map();
@@ -125,19 +135,6 @@ function statsPage({ context, user }) {
   return renderAdmin({ title: 'Statistieken', user, active: 'p-stats', context, body: `${head}${kpis}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Verdiend</h2><span class="muted small">laatste 6 maanden</span></div><div class="panel-body">${chart}</div></section><section class="panel"><div class="panel-head"><h2>Wat je print</h2></div><div class="panel-body">${materials}</div></section></div>` });
 }
 
-// ---------- Filament ----------
-
-function filamentPage({ context, payouts, user, flash = '' }) {
-  const mine = payouts.charges.filter((charge) => charge.producer === user.username).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  const tone = { aangevraagd: 'wait', verstuurd: 'ok', afgewezen: '' };
-  const text = { aangevraagd: 'Aangevraagd', verstuurd: 'Verstuurd', afgewezen: 'Afgewezen' };
-  const list = mine.length ? `<ul class="request-list">${mine.map((charge) => `<li class="request">${dot(charge.color)}<span><strong>${e(charge.label)}</strong><small>${e(euro(charge.amount))} · ${e(ago(charge.createdAt))}${charge.note ? ` · ${e(charge.note)}` : ''}</small></span><span class="pill ${tone[charge.status] || ''}">${text[charge.status] || e(charge.status)}</span></li>`).join('')}</ul>` : '<p class="empty">Nog geen aanvragen.</p>';
-  const price = filamentPricePerKg();
-  const form = `<form method="post" action="/admin/work/filament" class="form" style="display:grid;gap:12px"><div class="field-grid"><label class="field"><span>Type</span><select name="type">${['PLA', 'PETG', 'ABS', 'ASA', 'TPU'].map((type) => `<option>${type}</option>`).join('')}</select></label><label class="field"><span>Kleur</span><input name="color" required placeholder="Bijv. Zwart" list="fil-colors"></label><label class="field"><span>Aantal kg <small>(1 kg = 1 spoel)</small></span><input name="kilos" type="number" min="1" max="20" value="1" required data-kilos></label><label class="field"><span>Prijs</span><input value="${e(euro(price))} per kg" disabled></label><label class="field wide"><span>Opmerking <small>(optioneel)</small></span><input name="note" maxlength="300" placeholder="Bijv. graag Bambu Lab"></label></div><datalist id="fil-colors">${['Zwart', 'Wit', 'Grijs', 'Rood', 'Blauw', 'Groen', 'Oranje', 'Geel'].map((color) => `<option value="${color}">`).join('')}</datalist><div class="btn-row"><button class="btn btn-dark" type="submit">Aanvragen</button><span class="muted small">Gaat van je volgende uitbetaling af, je hoeft niks apart te betalen.</span></div></form>`;
-  const head = pageHead({ eyebrow: 'Producent', title: 'Filament', text: `Filament via Pr3nt kost ${e(euro(price))} per kg. We sturen het op en verrekenen het met je volgende uitbetaling.` });
-  return renderAdmin({ title: 'Filament', user, active: 'p-filament', context, body: `${flash ? notice(flash) : ''}${head}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Nieuwe aanvraag</h2></div><div class="panel-body">${form}</div></section><section class="panel"><div class="panel-head"><h2>Jouw aanvragen</h2></div><div class="panel-body">${list}</div></section></div>` });
-}
-
 // ---------- Account ----------
 
 function accountPage({ context, account, user, flash = '', error = '' }) {
@@ -145,9 +142,10 @@ function accountPage({ context, account, user, flash = '', error = '' }) {
   const head = pageHead({ eyebrow: 'Producent', title: 'Account', text: 'Je gegevens, uitbetaling en meldingen.' });
   const form = `<form method="post" action="/admin/work/account" class="settings" data-dirty-form><div class="grid-2"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Jij</h2></div><div class="panel-body"><div class="field-grid"><label class="field"><span>Naam</span><input name="name" value="${e(account.name || '')}" required maxlength="120"></label><label class="field"><span>Telefoon <small>(alleen voor Pr3nt)</small></span><input name="phone" value="${e(account.phone || '')}" maxlength="40" inputmode="tel"></label><label class="field wide"><span>E-mail voor meldingen</span><input name="email" type="email" value="${e(account.email || account.username)}" required maxlength="160"><small>Inloggen blijft met ${e(account.username)}.</small></label></div></div></section>
+<section class="panel" id="adres"><div class="panel-head"><h2>Afleveradres</h2>${hasAddress(account) ? '<span class="pill ok">Ingevuld</span>' : '<span class="pill wait">Nog invullen</span>'}</div><div class="panel-body"><div class="field-grid"><label class="field wide"><span>Straat en huisnummer</span><input name="street" value="${e(account.street || '')}" maxlength="160" autocomplete="street-address"></label><label class="field"><span>Postcode</span><input name="postalCode" value="${e(account.postalCode || '')}" maxlength="12" autocomplete="postal-code"></label><label class="field"><span>Plaats</span><input name="city" value="${e(account.city || '')}" maxlength="80" autocomplete="address-level2"></label></div><p class="muted small">Hier sturen we filament naartoe dat je via Pr3nt bestelt.</p></div></section>
 <section class="panel" id="uitbetaling"><div class="panel-head"><h2>Uitbetaling</h2>${validIban(account.iban) ? '<span class="pill ok">Ingevuld</span>' : '<span class="pill wait">Nog invullen</span>'}</div><div class="panel-body"><div class="field-grid"><label class="field wide"><span>IBAN</span><input name="iban" value="${e(formatIban(account.iban || ''))}" placeholder="NL00 BANK 0123 4567 89" autocomplete="off" spellcheck="false" maxlength="42"></label><label class="field wide"><span>Op naam van</span><input name="accountName" value="${e(account.accountName || '')}" placeholder="${e(account.name || 'Naam rekeninghouder')}" maxlength="120"></label></div></div></section>
 </div><div class="stack">
-<section class="panel"><div class="panel-head"><h2>Meldingen en beschikbaarheid</h2></div><div class="panel-body" style="display:grid;gap:14px">${toggle('notifyNew', account.notifyNew !== 'off', 'Mail me bij nieuwe orders', 'Mails over je eigen orders, labels en uitbetalingen krijg je altijd.')}${toggle('paused', account.paused === 'on', 'Pauze', 'Geen nieuwe orders en mails, bijvoorbeeld tijdens vakantie of als je printer stuk is.')}</div></section>
+<section class="panel"><div class="panel-head"><h2>Meldingen en beschikbaarheid</h2></div><div class="panel-body" style="display:grid;gap:14px">${toggle('notifyNew', account.notifyNew !== 'off', 'Mail me bij nieuwe orders', 'Mails over je eigen orders, labels en uitbetalingen krijg je altijd.')}${toggle('paused', account.paused === 'on', 'Pauze', 'Geen nieuwe orders en mails, bijvoorbeeld tijdens vakantie of als je printer stuk is.')}${toggle('stockCheck', account.stockCheck !== 'off', 'Filamentwaarschuwing bij nieuwe orders', 'Waarschuwt als je volgens je voorraad te weinig van het juiste filament hebt. Zet uit als je je voorraad niet bijhoudt.')}</div></section>
 <section class="panel"><div class="panel-head"><h2>Verzendlabels</h2></div><div class="panel-body"><span class="label">Formaat</span><div class="choice pkg-choice">${[['A6', 'A6, labelprinter', '10 × 15 cm'], ['A4', 'A4, gewone printer', 'label linksboven op een vel']].map(([id, name, hint]) => `<label><input type="radio" name="labelFormat" value="${id}" ${(account.labelFormat || 'A6') === id ? 'checked' : ''}><span><strong>${name}</strong><small>${hint}</small></span></label>`).join('')}</div><p class="muted small">Zodra Pr3nt het label maakt, krijg je het in dit formaat als PDF per mail. Bij het printen kun je altijd nog een ander formaat kiezen.</p></div></section>
 <section class="panel"><div class="panel-head"><h2>Wat kun je printen?</h2></div><div class="panel-body"><label class="field"><span>Materialen <small>(met komma's; leeg = alles)</small></span><input name="materials" value="${e(account.materials || '')}" placeholder="PLA, PETG" maxlength="200"></label><p class="muted small">Je ziet alleen nieuwe orders in deze materialen.</p></div></section>
 <section class="panel"><div class="panel-head"><h2>Wachtwoord</h2></div><div class="panel-body"><details class="reveal"><summary class="btn">Wachtwoord wijzigen</summary><div class="field-grid"><label class="field wide"><span>Huidig wachtwoord</span><input name="current" type="password" autocomplete="current-password"></label><label class="field"><span>Nieuw <small>(min. 10 tekens)</small></span><input name="password" type="password" minlength="10" autocomplete="new-password"></label><label class="field"><span>Nog een keer</span><input name="again" type="password" minlength="10" autocomplete="new-password"></label></div></details></div></section>
@@ -179,17 +177,50 @@ export function registerProducerViewRoutes(app) {
     res.send(statsPage({ context, user: req.internalUser }));
   });
 
-  app.get('/admin/work/filament', producerOnly, async (req, res) => {
-    const data = await load(req.internalUser);
-    res.send(filamentPage({ ...data, user: req.internalUser, flash: req.query.sent === '1' ? 'Aangevraagd. Je ziet hier wanneer het verstuurd is.' : '' }));
-  });
+  // Filament staat nu in het gewone filamentbeheer (alleen je eigen spoelen); oude links komen daar uit.
+  app.get('/admin/work/filament', producerOnly, (req, res) => res.redirect(`/admin/filament${req.query.sent === '1' ? '?sent=1' : ''}`));
 
   app.post('/admin/work/filament', producerOnly, async (req, res) => {
-    const { account } = await load(req.internalUser);
-    const color = cleanText(req.body?.color, 60);
-    if (!color) return res.redirect('/admin/work/filament');
-    await requestFilament(account, { color, type: cleanText(req.body?.type, 30) || 'PLA', kilos: req.body?.kilos, note: req.body?.note });
-    res.redirect('/admin/work/filament?sent=1');
+    const data0 = await load(req.internalUser);
+    let account = data0.account;
+    // Nog geen adres? Dat staat dan in het tweede stap van het venster en bewaren we meteen bij het account.
+    if (!hasAddress(account) && req.body?.street) {
+      const address = { street: cleanText(req.body.street, 160), postalCode: cleanText(req.body.postalCode, 12).toUpperCase(), city: cleanText(req.body.city, 80) };
+      await updateUsers((users) => users.map((item) => (item.username === account.username ? { ...item, ...address } : item)));
+      account = { ...account, ...address };
+    }
+    if (!hasAddress(account)) return res.redirect('/admin/filament?adres=0');
+    const data = await readFilament();
+    const color = canonicalOption(data, 'color', cleanText(req.body?.color === '__new' ? req.body?.colorNew : req.body?.color, 60));
+    // Alleen de materialen die Pr3nt levert; de prijs rekent de server zelf uit.
+    const offer = shopQuote(data.shop, cleanText(req.body?.type, 60), req.body?.kilos, color);
+    if (!color || !offer) return res.redirect('/admin/filament');
+    // Saldo te laag? Dan betaalt de producent het verschil via Mollie; pas daarna komt de bestelling bij Pr3nt.
+    const available = availableFor(account.username, data0.context.quotes, data0.payouts);
+    const toPay = Math.round(Math.max(0, offer.amount - available) * 100) / 100;
+    const address = { name: account.name || account.username, street: account.street, postalCode: account.postalCode, city: account.city, country: account.country || 'Nederland' };
+    const charge = await requestFilament(account, { color, type: offer.type, kilos: offer.kg, note: req.body?.note, amount: offer.amount, toPay, address, url: offer.url });
+    if (!toPay) {
+      notifyFilamentOrder(charge).catch((error) => console.warn('[filament] mail niet verstuurd:', error.message));
+      return res.redirect('/admin/filament?sent=1');
+    }
+    return res.redirect(`/admin/work/filament/${encodeURIComponent(charge.id)}/betalen`);
+  });
+
+  // Restbedrag betalen via Mollie (ook later opnieuw, als de eerste betaling is afgebroken).
+  app.get('/admin/work/filament/:id/betalen', producerOnly, async (req, res) => {
+    const payouts = await readPayouts();
+    const charge = payouts.charges.find((item) => item.id === req.params.id && sameUser(item.producer, req.internalUser.username));
+    if (!charge || charge.status !== 'betalen') return res.redirect('/admin/filament');
+    try {
+      const baseUrl = String(process.env.APP_BASE_URL || 'https://app.pr3nt.nl').replace(/\/$/, '');
+      const payment = await createMolliePayment({ description: `Pr3nt filament ${charge.label}`, amount: charge.toPay, redirectUrl: `${baseUrl}/admin/filament?betaald=${encodeURIComponent(charge.id)}`, metadata: { chargeId: charge.id } });
+      await setChargePayment(charge.id, payment.id);
+      return res.redirect(303, payment.url);
+    } catch (error) {
+      console.warn('[filament] Mollie-betaling niet gestart:', error.message);
+      return res.redirect('/admin/filament?mollie=0');
+    }
   });
 
   app.get('/admin/work/account', producerOnly, async (req, res) => {
@@ -216,12 +247,13 @@ export function registerProducerViewRoutes(app) {
     const name = cleanText(body.name, 120) || data.account.name;
     await updateUsers((users) => users.map((account) => (account.username === user.username ? {
       ...account, name, email, phone: cleanText(body.phone, 40), iban, accountName: cleanText(body.accountName, 120),
-      notifyNew: body.notifyNew === 'on' ? '' : 'off', paused: body.paused === 'on' ? 'on' : '', materials: cleanText(body.materials, 200),
+      notifyNew: body.notifyNew === 'on' ? '' : 'off', paused: body.paused === 'on' ? 'on' : '', stockCheck: body.stockCheck === 'on' ? '' : 'off', materials: cleanText(body.materials, 200),
+      street: cleanText(body.street, 160), postalCode: cleanText(body.postalCode, 12).toUpperCase(), city: cleanText(body.city, 80),
       labelFormat: body.labelFormat === 'A4' ? 'A4' : body.labelFormat === 'A6' ? '' : account.labelFormat || '',
       ...(hash ? { passwordHash: hash } : {}),
     } : account)));
-    if (name !== user.name) setInternalSession(res, { username: user.username, name, role: 'producer' });
-    res.redirect('/admin/work/account?saved=1');
+    if (name !== user.name) setInternalSession(res, { username: user.username, name, role: 'producer', imp: user.imp });
+    res.redirect(body.back === 'filament' ? '/admin/filament?adres=1' : '/admin/work/account?saved=1');
   });
 }
 

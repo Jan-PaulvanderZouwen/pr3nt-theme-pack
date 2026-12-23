@@ -23,7 +23,8 @@ export const labelFormats = [
 ];
 
 const idList = (value) => [...new Set([].concat(value || []).flatMap((item) => String(item).split(',')).map((id) => id.trim()).filter(Boolean))].slice(0, 20);
-const mayPrint = (user, quote) => isWorker(user) || (isProducer(user) && quote.producer === user.username);
+const sameUser = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+const mayPrint = (user, quote) => isWorker(user) || (isProducer(user) && sameUser(quote.producer, user.username));
 const shipmentIds = (quotes) => [...new Set(quotes.map((quote) => String(quote.myParcelShipmentId || '').replace(/\D/g, '')).filter(Boolean))].sort();
 const cacheFile = (quotes, format) => path.join(labelDir, `${shipmentIds(quotes).join('-')}-${labelFormatOf(format)}.pdf`);
 const accountOf = (settings, user) => (settings.users || []).find((account) => account.username === user?.username) || null;

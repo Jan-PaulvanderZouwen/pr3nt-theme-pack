@@ -6,10 +6,15 @@ import helmet from 'helmet';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registerAdminRoutes, saveQuoteToInbox } from './admin.js';
+import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './admin.js';
+import { manualOrderPage, manualStartStatuses } from './manualorder.js';
+import { adminOnly } from './ui/adminshell.js';
+import { adminContext } from './ui/orders.js';
+import { sessionUser, isProducer } from './myparcel.js';
+import { isMine, phaseOf } from './producers.js';
 import { registerSiteContentRoutes } from './sitecontent.js';
 import { registerPortalRoutes } from './portal.js';
 import { registerSelfServiceRoutes } from './selfservice.js';
@@ -35,6 +40,7 @@ import { registerPayoutViewRoutes } from './payoutview.js';
 import { startProducerMail } from './producermail.js';
 import { registerPackageRoutes } from './packageroutes.js';
 import { registerLabelRoutes } from './labels.js';
+import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -370,6 +376,7 @@ if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'cla
 
 registerPackageRoutes(app);
 registerLabelRoutes(app);
+registerQuoteReminderRoutes(app);
 registerQuoteContextRoutes(app);
 registerShippingContextRoutes(app);
 registerFilamentRoutes(app);
@@ -393,6 +400,12 @@ app.get('/files/:quoteId/:fileName', async (req, res) => {
   const { quoteId, fileName } = req.params;
   const safeQuoteId = quoteId.replace(/[^a-zA-Z0-9_-]/g, '');
   const safeFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '');
+  // Een ingelogde producent mag via deze links alleen bestanden van zijn eigen, geaccepteerde orders halen.
+  const user = sessionUser(req);
+  if (isProducer(user)) {
+    const quote = (await readQuotes()).find((item) => item.id === safeQuoteId);
+    if (!quote || !isMine(user, quote) || phaseOf(quote) === 'new') return res.status(403).send('Dit bestand hoort niet bij een order van jou.');
+  }
   res.download(path.join(config.uploadDir, `${safeQuoteId}-${safeFileName}`));
 });
 
@@ -448,6 +461,67 @@ app.post('/api/quote', upload.any(), async (req, res) => {
   }
 });
 
+// Eigen order invoeren vanuit het beheer (/admin/orders/nieuw). Geen enkel veld is verplicht, zolang je maar iets invult
+// waaraan je de order terugvindt. Daarna ga je naar de order zelf om de offerteregels en de rest aan te vullen.
+const adminForManual = adminOnly({ allowOpen: true });
+app.get('/admin/orders/nieuw', adminForManual, async (req, res) => {
+  res.send(manualOrderPage({ user: req.internalUser, context: await adminContext(req.internalUser) }));
+});
+app.post('/admin/orders/nieuw', adminForManual, (req, res, next) => upload.array('files', 20)(req, res, (error) => { req.uploadError = error; next(); }), async (req, res) => {
+  const values = Object.fromEntries(Object.entries(req.body || {}).map(([key, value]) => [key, clean(value, 3000)]));
+  const fail = async (message) => {
+    await Promise.all((req.files || []).map((file) => unlink(file.path).catch(() => {})));
+    res.status(400).send(manualOrderPage({ user: req.internalUser, context: await adminContext(req.internalUser), error: message, values }));
+  };
+  try {
+    if (req.uploadError) return await fail(req.uploadError.message || 'Een bestand kon niet worden geüpload.');
+    const uploadedFiles = req.files || [];
+    const email = clean(req.body.email, 200);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return await fail('Dat e-mailadres klopt niet. Laat het leeg of vul een geldig adres in.');
+    const name = clean(req.body.name, 200) || (email ? email.split('@')[0] : '');
+    const description = clean(req.body.description, 3000);
+    if (!name && !description && !uploadedFiles.length && !clean(req.body.phone, 80)) return await fail('Vul minstens een naam, telefoonnummer, omschrijving of bestand in, zodat je de order terugvindt.');
+
+    const quoteId = `quote-${Date.now()}-${randomUUID().slice(0, 8)}`;
+    const files = [];
+    for (const uploadedFile of uploadedFiles) {
+      const ext = path.extname(uploadedFile.originalname).toLowerCase();
+      const safeOriginalName = uploadedFile.originalname.replace(/[^a-zA-Z0-9._-]/g, '-');
+      const finalFileName = `${quoteId}-${safeOriginalName}`;
+      await rename(uploadedFile.path, path.join(config.uploadDir, finalFileName));
+      files.push({ originalName: clean(uploadedFile.originalname, 200), safeOriginalName, storedName: finalFileName, extension: ext, url: `${config.baseUrl}/files/${quoteId}/${encodeURIComponent(safeOriginalName)}`, uploadedAt: new Date().toISOString() });
+    }
+    const address = clean(req.body.address, 240);
+    const shipping = { name, company: clean(req.body.company, 200), address, street: '', houseNumber: '', postalCode: clean(req.body.postalCode, 40), city: clean(req.body.city, 120), country: clean(req.body.country, 120) || 'Nederland' };
+    const status = manualStartStatuses.some(([key]) => key === req.body.status) ? req.body.status : 'received';
+    const now = new Date().toISOString();
+    const firstFile = files[0] || {};
+    const quote = {
+      id: quoteId, portalToken: randomUUID(), status, createdAt: now, updatedAt: now, source: 'manual', createdBy: req.internalUser?.username || 'admin',
+      requestType: files.length ? '3d_file' : 'no_model', description, shipping, name, email, phone: clean(req.body.phone, 80),
+      material: clean(req.body.material, 20), color: clean(req.body.color, 120), rush: req.body.rush === 'Ja' ? 'Ja' : 'Nee', note: '',
+      internalNote: clean(req.body.internalNote, 3000),
+      billing: { name, address, postalCode: shipping.postalCode, city: shipping.city, country: shipping.country },
+      messages: [], files, fileOriginalName: filesSummary(files), fileStoredName: firstFile.storedName || '', fileExtension: firstFile.extension || '', fileUrl: firstFile.url || '',
+    };
+    if (status === 'paid') quote.paidAt = now;
+    await saveQuoteToInbox(quote);
+    // readQuotes zet orders uit de inbox al terug; dan staat deze er al en voegen we hem niet dubbel toe.
+    const quotes = await readQuotes();
+    if (!quotes.some((item) => item.id === quote.id)) quotes.unshift(quote);
+    await writeQuotes(quotes);
+    if (req.body.mailCustomer === '1' && email) {
+      const mailer = transporter();
+      await mailer.sendMail(transactionalMailOptions({ from: mailFrom(), to: email, replyTo: process.env.MAIL_TO || 'bestellingen@pr3nt.nl', subject: 'Je pr3nt-aanvraag is ontvangen', html: customerEmailHtml(quote), entityRefId: `pr3nt-customer-${quote.id}` }))
+        .catch((error) => console.error(`[eigen order] mail voor ${quote.id} niet verstuurd:`, error.message));
+    }
+    res.redirect(`/admin/quotes/${encodeURIComponent(quote.id)}?saved=1`);
+  } catch (error) {
+    console.error('[eigen order]', error);
+    await fail(error.message || 'De order kon niet worden opgeslagen.');
+  }
+});
+
 app.use((error, _req, res, _next) => {
   console.error(error);
   res.status(400).json({ ok: false, error: error.message || 'Er ging iets mis.' });
@@ -458,3 +532,5 @@ app.listen(config.port, () => console.log(`pr3nt quote app running on port ${con
 // Betaalde webshoporders van pr3nt.nl naar Orders, herinneringen voor onbetaalde (zie webshopsync.js)
 startWebshopSync();
 startProducerMail();
+// Offerteherinneringen na 3 en 7 dagen, sluiten na 10 dagen zonder reactie (zie quotereminders.js)
+startQuoteReminders();

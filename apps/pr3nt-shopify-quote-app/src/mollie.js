@@ -146,6 +146,18 @@ async function createMollieCheckoutPayment(quote, amount) {
   };
 }
 
+// Losse betaling zonder offerte (bijv. een producent die filament bijbetaalt). metadata bepaalt waar de webhook hem heen stuurt.
+export async function createMolliePayment({ description, amount, redirectUrl, metadata = {} }) {
+  const payload = { description: String(description || 'Pr3nt').slice(0, 255), amount: { currency: 'EUR', value: amountValue(amount) }, redirectUrl, webhookUrl: `${baseUrl}/api/mollie/webhook`, metadata };
+  const profileId = configuredProfileId();
+  if (profileId) payload.profileId = profileId;
+  const result = await postPayment(payload);
+  if (!result.response.ok) throw new Error(`Mollie betaling kon niet worden aangemaakt: ${result.body?.detail || result.response.status}`);
+  const url = checkoutUrl(result.body);
+  if (!url) throw new Error('Mollie gaf geen betaallink terug.');
+  return { id: result.body.id || '', url };
+}
+
 function extractPaymentLinkId(payment) {
   const direct = payment?.paymentLinkId || payment?.paymentLink?.id || '';
   if (direct) return direct;
@@ -521,6 +533,13 @@ export function registerMollieRoutes(app) {
       const paymentId = req.body?.id || req.query?.id;
       if (!paymentId || !process.env.MOLLIE_API_KEY) return res.status(200).send('OK');
       const payment = await getMolliePayment(paymentId);
+      // Filament dat een producent bijbetaalt (geen offerte).
+      if (payment?.metadata?.chargeId) {
+        const { applyChargePayment } = await import('./payouts.js');
+        const charge = await applyChargePayment(String(payment.metadata.chargeId), payment);
+        if (charge?.justPaid) { const { notifyFilamentOrder } = await import('./producermail.js'); notifyFilamentOrder(charge).catch((error) => console.warn('[filament] mail niet verstuurd:', error.message)); }
+        return res.status(200).send('OK');
+      }
       const quoteId = extractQuoteId(payment);
       const paymentLinkId = extractPaymentLinkId(payment);
       const quotes = await readQuotes();
