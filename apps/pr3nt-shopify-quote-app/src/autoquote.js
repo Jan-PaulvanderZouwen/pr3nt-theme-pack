@@ -30,7 +30,7 @@ Ik heb je {bestanden} bekeken. {Ze zijn} goed aangeleverd en kunnen goed geslice
 We printen het in {materiaal} {kleur}, de levertijd is gemiddeld {levertijd} dagen.`;
 
 export const autoQuoteDefaults = {
-  autoSend: false,
+  autoSend: true,
   gramPrice: '0,12',
   hourPrice: '0,35',
   processing: '7,50',
@@ -50,7 +50,9 @@ export const autoQuoteDefaults = {
 export async function readAutoQuoteSettings() {
   try {
     const saved = JSON.parse(await readFile(settingsFile, 'utf8'));
-    return { ...autoQuoteDefaults, ...saved, autoSend: saved.autoSend === true };
+    // Jan-Paul wil dat de klant meteen een prijs krijgt: standaard aan. Alleen een keuze die op de instellingenpagina is
+    // opgeslagen (autoSendChosen) zet het uit.
+    return { ...autoQuoteDefaults, ...saved, autoSend: saved.autoSendChosen ? saved.autoSend === true : true };
   } catch {
     return { ...autoQuoteDefaults };
   }
@@ -333,7 +335,37 @@ async function shopSettings() {
   return readSettings().catch(() => ({}));
 }
 
-export async function runAutoQuote(quoteId, { force = false } = {}) {
+// Eén berekening per order tegelijk: het formulier wacht erop en de achtergrondtaak mag hem niet dubbel doen (dubbele mail).
+const running = new Map();
+export function runAutoQuote(quoteId, options = {}) {
+  if (running.has(quoteId)) return running.get(quoteId);
+  const task = runAutoQuoteNow(quoteId, options).finally(() => running.delete(quoteId));
+  running.set(quoteId, task);
+  return task;
+}
+
+// Voor het aanvraagformulier: reken meteen, wacht hooguit even, en geef de prijs terug als die er is.
+export async function priceForRequest(quoteId, { waitMs = 45_000 } = {}) {
+  const timeout = new Promise((resolve) => setTimeout(() => resolve('later'), waitMs).unref?.());
+  const result = await Promise.race([runAutoQuote(quoteId).catch((error) => { console.warn(`[offerte] direct berekenen ${quoteId} mislukt:`, error.message); return null; }), timeout]);
+  if (result === 'later') return { status: 'later', message: 'We rekenen je prijs nog uit. Je krijgt hem binnen een paar minuten per mail.' };
+  const { readQuotes } = await store();
+  const quote = (await readQuotes()).find((item) => item.id === quoteId);
+  if (!quote || !quote.quoteSentAt || !quoteLines(quote).length) {
+    return { status: 'manual', message: 'We bekijken je bestand zelf en mailen je zo snel mogelijk een prijs.' };
+  }
+  return {
+    status: 'ready',
+    subtotalExVat: fmt(quoteSubtotalExVat(quote)),
+    totalInclVat: fmt(quoteTotalInclVat(quote)),
+    lines: quoteLines(quote).map((line) => ({ label: line.label, description: line.description, qty: line.qty, unit: line.unit, total: fmt(money(line.qty || 1) * money(line.unit || 0)) })),
+    payUrl: `${baseUrl}/portal/${encodeURIComponent(quote.portalToken || quote.id)}/pay`,
+    portalUrl: `${baseUrl}/portal/${encodeURIComponent(quote.portalToken || quote.id)}`,
+    message: 'Je prijs staat klaar en is ook naar je gemaild.',
+  };
+}
+
+async function runAutoQuoteNow(quoteId, { force = false } = {}) {
   const { readQuotes, writeQuotes } = await store();
   const before = (await readQuotes()).find((item) => item.id === quoteId);
   if (!before || before.archivedAt || before.source === 'webshop') return null;
@@ -394,7 +426,7 @@ ${field('signature', 'Ondertekening')}
 </div><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Versturen</h2></div><div class="panel-body">
 <label class="check"><input type="checkbox" name="autoSend" value="1" ${settings.autoSend ? 'checked' : ''}> Offerte meteen naar de klant mailen</label>
-<p class="muted small">Alleen als elk model te berekenen was en de klant een kleur koos. Anders, of als dit uit staat, staat de berekening klaar bij de order en verstuur je hem met Opslaan.</p>
+<p class="muted small">De klant ziet de prijs dan meteen na het insturen en krijgt hem per mail. Alleen als elk model te berekenen was en de klant een kleur koos. Anders, of als dit uit staat, staat de berekening klaar bij de order en verstuur je hem met Opslaan.</p>
 </div></section>
 <section class="panel"><div class="panel-head"><h2>Slicer</h2></div><div class="panel-body">
 <p class="small">${slicer ? `PrusaSlicer gevonden (${escapeHtml(slicer)}). Er wordt gerekend met Bambu Lab-snelheden, 0,2 mm lagen, 15% vulling en 2 wanden, tenzij de klant iets anders koos.` : 'Geen slicer gevonden, dus de app schat het uit het model (ongeveer 20% nauwkeurig). Installeer PrusaSlicer op de server voor echte slicertijden: <code>apt install prusa-slicer</code>.'}</p>
@@ -419,6 +451,7 @@ export function registerAutoQuoteRoutes(app, { adminOnly, renderAdmin, pageHead,
     const amount = (value, fallback) => (/^\d{1,4}([.,]\d{1,2})?$/.test(String(value || '').trim()) ? String(value).trim().replace('.', ',') : fallback);
     const next = {
       autoSend: body.autoSend === '1',
+      autoSendChosen: true,
       gramPrice: amount(body.gramPrice, current.gramPrice),
       hourPrice: amount(body.hourPrice, current.hourPrice),
       processing: amount(body.processing, current.processing),

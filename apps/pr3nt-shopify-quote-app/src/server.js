@@ -45,7 +45,7 @@ import { registerPackageRoutes } from './packageroutes.js';
 import { registerLabelRoutes } from './labels.js';
 import { startTrackingSync } from './tracking.js';
 import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
-import { registerAutoQuoteRoutes } from './autoquote.js';
+import { registerAutoQuoteRoutes, priceForRequest } from './autoquote.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -466,7 +466,11 @@ app.post('/api/quote', upload.any(), async (req, res) => {
     await sendEmails(quote).catch((error) => console.error(`[offerte] mail voor ${quote.id} niet verstuurd:`, error.message));
     // Vinkje "tips en aanbiedingen" in het offerteformulier: op de mailinglijst van pr3nt.nl
     if (clean(req.body.nieuwsbrief, 5) === '1') cmsPost('mailing/subscribers', { email: quote.email, name: quote.name, source: 'offerte' }).catch((error) => console.warn('[nieuwsbrief]', error.message));
-    res.json({ ok: true, quoteId, redirect: config.successUrl, portalUrl: `${config.baseUrl}/portal/${quote.portalToken}` });
+    // Meteen een prijs: het model wordt nu gesliced en bij succes gaat de offerte direct per mail (zie autoquote.js).
+    // price.status: 'ready' (met bedragen en betaallink), 'manual' (Pr3nt kijkt zelf) of 'later' (duurt langer, komt per mail).
+    const price = requestType === '3d_file' ? await priceForRequest(quoteId) : { status: 'manual', message: 'We bekijken je aanvraag en mailen je zo snel mogelijk een prijs.' };
+    const portalUrl = `${config.baseUrl}/portal/${quote.portalToken}`;
+    res.json({ ok: true, quoteId, redirect: price.status === 'ready' ? portalUrl : config.successUrl, portalUrl, price });
   } catch (error) {
     console.error(error);
     res.status(400).json({ ok: false, error: error.message || 'De aanvraag kon niet worden verwerkt.' });
