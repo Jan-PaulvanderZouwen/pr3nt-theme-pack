@@ -49,7 +49,9 @@ let result;
 const report = [];
 
 if (backupFile) {
-  const backup = JSON.parse(readFileSync(path.resolve(backupFile), 'utf8'));
+  // Gearchiveerde orders waarvan de bewaartermijn voorbij is, waren al terecht weg: die komen niet terug.
+  const backup = JSON.parse(readFileSync(path.resolve(backupFile), 'utf8'))
+    .filter((q) => !(q.archivedAt && q.deleteAfter && Date.parse(q.deleteAfter) <= Date.now()));
   const now = new Map(current.map((q) => [q.id, q]));
   result = backup.map((old) => {
     const fresh = now.get(old.id);
