@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, rename } from 'node:fs/promises';
 import { bundlePackage, myParcelOptions, packagesFromBody } from './packages.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,8 @@ function fmt(value) { return money(value).toLocaleString('nl-NL', { minimumFract
 function safeEquals(a = '', b = '') { const left = Buffer.from(String(a)); const right = Buffer.from(String(b)); if (!left.length || left.length !== right.length) return false; return timingSafeEqual(left, right); }
 
 async function readJson(filePath, fallback) { try { const data = JSON.parse(await readFile(filePath, 'utf8')); return data || fallback; } catch { return fallback; } }
-async function writeJson(filePath, data) { await writeFile(filePath, JSON.stringify(data, null, 2)); }
+// Eerst naar een tijdelijk bestand en dan hernoemen: een gelijktijdige lezer ziet nooit een half geschreven bestand (en dus geen lege accountlijst).
+async function writeJson(filePath, data) { const temp = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`; await writeFile(temp, JSON.stringify(data, null, 2)); await rename(temp, filePath); }
 async function readQuotes() { const quotes = await readJson(quotesFilePath, []); if (!Array.isArray(quotes)) return []; applyClaims(quotes, await readClaims()); return quotes; }
 async function writeQuotes(quotes) { await writeJson(quotesFilePath, quotes); }
 
@@ -74,28 +75,51 @@ async function writeSettingsFromBody(body = {}) {
   const passwords = arrayValue(body.userPassword);
   const existingHashes = arrayValue(body.userPasswordHash);
   const deleteUsers = new Set(arrayValue(body.deleteUser).map((value) => String(value)));
+  const originals = arrayValue(body.userOriginal).map((value) => clean(value, 80).toLowerCase());
   const settings = await readSettings();
   const token = clean(body.calendarToken || settings.calendarToken || randomUUID(), 160);
   const printers = Array.from({ length: count }, (_, index) => ({ id: `printer-${index + 1}`, name: clean(names[index] || settings.printers?.[index]?.name || `Printer ${index + 1}`, 80) }));
   const users = usernames.map((username, index) => {
     const cleanUsername = clean(username, 80).toLowerCase();
     if (!cleanUsername || deleteUsers.has(cleanUsername)) return null;
-    const existing = settings.users.find((user) => user.username.toLowerCase() === cleanUsername) || {};
+    const existing = settings.users.find((user) => user.username.toLowerCase() === cleanUsername) || (originals[index] && settings.users.find((user) => user.username.toLowerCase() === originals[index])) || {};
     const password = String(passwords[index] || '');
     const hash = password ? passwordHash(password) : clean(existingHashes[index] || existing.passwordHash || '', 300);
-    if (!hash && !existing.inviteToken) return null;
+    if (!hash && !existing.inviteToken && !existing.username) return null;
     const keep = { email: existing.email || '', inviteToken: hash && password ? '' : existing.inviteToken || '', inviteExpires: hash && password ? '' : existing.inviteExpires || '', source: existing.source || '', iban: existing.iban || '', accountName: existing.accountName || '', notifyNew: existing.notifyNew || '', paused: existing.paused || '', stockCheck: existing.stockCheck || '', materials: existing.materials || '', phone: existing.phone || '', street: existing.street || '', postalCode: existing.postalCode || '', city: existing.city || '', country: existing.country || '' };
     return { username: cleanUsername, name: clean(displayNames[index] || cleanUsername, 120), role: roleOf(roles[index]), company: clean(companies[index] ?? existing.company ?? '', 120), ...keep, passwordHash: hash };
   }).filter(Boolean);
+  // Accounts die niet in het formulier stonden (bijv. een producent die net is uitgenodigd terwijl de pagina openstond) blijven bestaan.
+  // Alleen de knop Verwijderen haalt een account weg.
+  for (const existing of settings.users) {
+    const name = existing.username.toLowerCase();
+    if (deleteUsers.has(name) || originals.includes(name) || users.some((user) => user.username === name)) continue;
+    users.push(existing);
+  }
+  await logRemovedUsers(settings.users, users, 'instellingen');
   const next = { ...settings, printerCount: count, printers, calendarToken: token, users, ...packagesFromBody(body, settings) };
   await writeJson(settingsFilePath, next);
   return next;
+}
+
+// Elk verwijderd account komt met alle gegevens in deleted-users.json, zodat het altijd terug te zetten is.
+async function logRemovedUsers(before = [], after = [], via = '') {
+  const kept = new Set(after.map((user) => String(user.username).toLowerCase()));
+  const removed = before.filter((user) => !kept.has(String(user.username).toLowerCase()));
+  if (!removed.length) return;
+  console.log(`[accounts] verwijderd via ${via}: ${removed.map((user) => user.username).join(', ')}`);
+  const file = path.join(dataDir, 'deleted-users.json');
+  const log = await readJson(file, []);
+  const list = Array.isArray(log) ? log : [];
+  list.push(...removed.map((user) => ({ ...user, deletedAt: new Date().toISOString(), via })));
+  await writeJson(file, list.slice(-200));
 }
 
 // Accounts aanpassen buiten het instellingenformulier om (uitnodigingen voor producenten).
 export async function updateUsers(change) {
   const settings = await readSettings();
   const users = change(settings.users.map((user) => ({ ...user }))) || settings.users;
+  await logRemovedUsers(settings.users, users, 'account');
   await writeJson(settingsFilePath, { ...settings, users });
   return users;
 }

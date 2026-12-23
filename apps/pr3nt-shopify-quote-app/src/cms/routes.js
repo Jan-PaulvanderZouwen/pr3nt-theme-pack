@@ -452,7 +452,11 @@ export function registerCmsRoutes(app) {
   // ----- Producenten -----
   r('get', '/producenten', 'cms-producers', async (req, res) => {
     const [{ applications, producers }, settings] = await Promise.all([get('producers'), readSettings()]);
-    const accounts = new Map(settings.users.filter((account) => account.role === 'producer').map((account) => [String(account.email || account.username).toLowerCase(), account]));
+    // Koppel op inlognaam én op e-mail: past een producent zijn e-mailadres aan in zijn account, dan blijft hij gekoppeld.
+    const accounts = new Map();
+    for (const account of settings.users.filter((item) => item.role === 'producer')) {
+      for (const key of [account.username, account.email]) { const id = String(key || '').trim().toLowerCase(); if (id && !accounts.has(id)) accounts.set(id, account); }
+    }
     res.send(v.producersView({ user: user(req), applications, producers, accounts, flash: flashOf(req) }));
   });
   // Uitnodigen voor app.pr3nt.nl: maakt een producent-account en mailt een link om een wachtwoord te kiezen.
