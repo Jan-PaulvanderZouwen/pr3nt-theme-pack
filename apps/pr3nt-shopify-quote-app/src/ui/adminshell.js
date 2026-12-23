@@ -238,6 +238,7 @@ function navGroups(user, env, counts = {}) {
   ].filter(([key]) => isAdmin(user) || !['orders', 'ship'].includes(key));
   const manage = isAdmin(user) ? [
     ['cms-producers', '/admin/website/producenten', 'Producenten'],
+    ['mailing', '/admin/producenten/mailing', 'Mailing'],
     ['payouts', '/admin/uitbetalen', 'Uitbetalen', 0, 'money'],
     ['stats', '/admin/work/stats', 'Cijfers'],
     ['options', '/admin/work/options', 'Instellingen'],
