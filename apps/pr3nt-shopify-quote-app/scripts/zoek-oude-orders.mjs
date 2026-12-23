@@ -13,7 +13,9 @@ const output = process.argv[3] || '/root/gevonden-orders.json';
 const chunk = 64 * 1024 * 1024;
 const overlap = 2 * 1024 * 1024;
 const maxObject = overlap - 1024;
-const markers = [Buffer.from('"id": "quote-'), Buffer.from('"id":"quote-')];
+// Aanvragen heten quote-..., webshoporders webshop-...; oudere orders kunnen een ander id hebben, dus breed zoeken.
+const markers = [Buffer.from('"id": "'), Buffer.from('"id":"')];
+const statuses = new Set(['received', 'creating_quote', 'quote_sent', 'accepted', 'paid', 'print_queue', 'ready_to_ship', 'shipped', 'delivered', 'archived']);
 const order = ['received', 'creating_quote', 'quote_sent', 'accepted', 'paid', 'print_queue', 'ready_to_ship', 'shipped', 'delivered'];
 
 let size = 0;
@@ -26,7 +28,8 @@ const best = new Map();
 const versions = new Map();
 const rank = (q) => Math.max(0, order.indexOf(q.status)) * 1e6 + (q.archivedAt ? 5e5 : 0) + Math.min((q.messages || []).length, 9999) * 10;
 function keep(quote) {
-  if (!quote || typeof quote.id !== 'string' || !quote.id.startsWith('quote-') || !quote.status || !('createdAt' in quote)) return;
+  if (!quote || typeof quote.id !== 'string' || !statuses.has(quote.status) || !quote.createdAt) return;
+  if (!(quote.email || quote.name || quote.portalToken || Array.isArray(quote.messages))) return;
   versions.set(quote.id, (versions.get(quote.id) || 0) + 1);
   const old = best.get(quote.id);
   if (!old || rank(quote) > rank(old) || (rank(quote) === rank(old) && String(quote.updatedAt || '') > String(old.updatedAt || ''))) best.set(quote.id, quote);
