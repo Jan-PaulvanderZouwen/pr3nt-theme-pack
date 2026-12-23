@@ -148,6 +148,28 @@ function workPage({ context, user, moved, flash: flashText = '', balance = null 
 
 // ---------- Order voor producent of medewerker ----------
 
+// Printinstellingen: wat de klant zelf koos (quote.printOptions), de rest is de Pr3nt-standaard.
+// Zelfde vorm als het aanvraagformulier opslaat: layerHeight (mm), infill (%), walls, supports (auto/ja/nee), note.
+const printDefaults = { layerHeight: 0.2, infill: 15, walls: 2, supports: 'auto' };
+function printSettingsRows(quote = {}) {
+  const chosen = quote.printOptions && typeof quote.printOptions === 'object' ? quote.printOptions : {};
+  const has = (key) => chosen[key] !== undefined && chosen[key] !== null && chosen[key] !== '';
+  const num = (value) => String(value).replace('.', ',');
+  const support = (value) => ({ auto: 'Automatisch waar nodig', ja: 'Ja', yes: 'Ja', nee: 'Nee, zonder support', no: 'Nee, zonder support' }[String(value).toLowerCase()] || String(value));
+  const rows = [
+    ['layerHeight', 'Laaghoogte', (value) => `${num(value).replace(/\s*mm$/i, '')} mm`],
+    ['infill', 'Infill', (value) => `${num(value).replace(/\s*%$/, '')}%`],
+    ['walls', 'Wanden', (value) => num(value)],
+    ['supports', 'Support', support],
+  ].map(([key, label, format]) => [label, format(has(key) ? chosen[key] : printDefaults[key]), has(key)]);
+  const known = new Set(['layerHeight', 'infill', 'walls', 'supports', 'note', 'custom']);
+  Object.entries(chosen).filter(([key, value]) => !known.has(key) && value !== '' && value !== null && typeof value !== 'object').forEach(([key, value]) => rows.push([key, String(value), true]));
+  const custom = rows.some((row) => row[2]);
+  const list = rows.map(([label, value, own]) => `${e(label)}: ${own ? `<strong>${e(value)}</strong>` : e(value)}`).join('<br>');
+  const note = has('note') ? `<br><span class="muted small">Klant: ${e(String(chosen.note))}</span>` : '';
+  return `<dt>Instellingen</dt><dd class="print-settings">${list}${note}<br><span class="muted small">${custom ? 'Vetgedrukt koos de klant zelf, de rest is de Pr3nt-standaard.' : 'Pr3nt-standaard, de klant gaf geen eigen instellingen op.'}</span></dd>`;
+}
+
 function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const { settings } = context;
   const phase = phaseOf(quote);
@@ -160,7 +182,7 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const dateNl = (value) => (value ? new Date(value).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', timeZone: 'Europe/Amsterdam' }) : '');
   const origin = quote.source === 'webshop' ? 'Webshop' : quote.requestType === 'no_model' ? 'Offerte, klant heeft nog geen 3D-model' : 'Offerte met eigen 3D-bestand';
   const where = isPickup(quote) ? 'Klant haalt op (overleg met Pr3nt)' : [quote.shipping?.city, quote.shipping?.country && quote.shipping.country !== 'Nederland' ? quote.shipping.country : ''].filter(Boolean).join(', ');
-  const spec = `<dl class="spec"><dt>Materiaal</dt><dd>${e(quote.material || '-')}</dd><dt>Kleur</dt><dd>${dot(quote.color)} ${e(quote.color || '-')}</dd>${need ? `<dt>Filament</dt><dd>± ${e(grams(need))}</dd>` : ''}<dt>Printtijd</dt><dd>${e(hoursText(printHours(quote)))}</dd>${isRush(quote) ? '<dt>Spoed</dt><dd><em class="tag-rush">Ja, graag snel</em></dd>' : ''}${lines.length ? `<dt>Onderdelen</dt><dd>${lines.map((line) => `${e(line.qty || 1)} × ${e(line.label || '')}${line.description ? ` <span class="muted small">${e(line.description)}</span>` : ''}`).join('<br>')}</dd>` : ''}<dt>Pakket</dt><dd>${e(packageOf(quote, settings).name)}</dd>${where ? `<dt>Naar</dt><dd>${e(where)}</dd>` : ''}<dt>Soort</dt><dd>${e(origin)}</dd>${quote.paidAt ? `<dt>Betaald</dt><dd>${e(dateNl(quote.paidAt))}</dd>` : ''}</dl>`;
+  const spec = `<dl class="spec"><dt>Materiaal</dt><dd>${e(quote.material || '-')}</dd><dt>Kleur</dt><dd>${dot(quote.color)} ${e(quote.color || '-')}</dd>${need ? `<dt>Filament</dt><dd>± ${e(grams(need))}</dd>` : ''}<dt>Printtijd</dt><dd>${e(hoursText(printHours(quote)))}</dd>${printSettingsRows(quote)}${isRush(quote) ? '<dt>Spoed</dt><dd><em class="tag-rush">Ja, graag snel</em></dd>' : ''}${lines.length ? `<dt>Onderdelen</dt><dd>${lines.map((line) => `${e(line.qty || 1)} × ${e(line.label || '')}${line.description ? ` <span class="muted small">${e(line.description)}</span>` : ''}`).join('<br>')}</dd>` : ''}<dt>Pakket</dt><dd>${e(packageOf(quote, settings).name)}</dd>${where ? `<dt>Naar</dt><dd>${e(where)}</dd>` : ''}<dt>Soort</dt><dd>${e(origin)}</dd>${quote.paidAt ? `<dt>Betaald</dt><dd>${e(dateNl(quote.paidAt))}</dd>` : ''}</dl>`;
   // Wat de klant zelf schreef: de eerste aanvraag, opmerkingen, toelichting bij bestanden en berichten van vóór het accepteren.
   // Contactgegevens halen we eruit; contact loopt via Pr3nt.
   const hide = (text = '') => String(text).replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[e-mail]').replace(/(\+?\d[\d\s-]{7,}\d)/g, '[telefoon]');
@@ -177,13 +199,18 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const files = (Array.isArray(quote.files) ? quote.files : []).filter((file) => file?.url);
   const filesUrl = `${action}/bestanden`;
   const canDownload = mine || isWorker(user);
+  // Een nieuwe order mag een producent vóór accepteren wel bekijken (3D-voorbeeld), maar nog niet downloaden.
+  const canPreview = canDownload || phase === 'new';
   // 3D-voorbeeld zoals de klant het ziet, alleen voor wie de bestanden mag downloaden. Laadt via de beveiligde downloadroute.
   const versions = fileVersions(quote);
-  const hasPreview = canDownload && versions.all.some((item) => /\.(stl|obj)$/i.test(item.name));
+  const hasPreview = canPreview && versions.all.some((item) => /\.(stl|obj)$/i.test(item.name));
+  const previewUrl = (file) => (canDownload ? `${filesUrl}/${fileKey(file)}` : `${action}/voorbeeld/${fileKey(file)}`);
   const viewerHtml = '<div class="viewer-wrap"><div class="viewer" id="viewer"><div class="viewer-msg">3D-voorbeeld wordt geladen</div></div><div class="viewer-tools" hidden><button class="btn btn-quiet" type="button" data-viewer="spin" aria-pressed="true">Draaien</button><button class="btn btn-quiet" type="button" data-viewer="reset">Beginpositie</button><button class="btn btn-quiet" type="button" data-viewer="full">Volledig scherm</button></div></div>';
-  const scripts = hasPreview ? viewerScript(quote, { first: (versions.current.find((item) => /\.(stl|obj)$/i.test(item.name)) || versions.current[0])?.index, urlFor: (file) => `${filesUrl}/${fileKey(file)}` }) : '';
+  const scripts = hasPreview ? viewerScript(quote, { first: (versions.current.find((item) => /\.(stl|obj)$/i.test(item.name)) || versions.current[0])?.index, urlFor: previewUrl }) : '';
+  const models = versions.current.filter((item) => /\.(stl|obj)$/i.test(item.name));
+  const previewList = models.length > 1 ? `<ul class="files">${models.map((item) => `<li class="file" data-file="${item.index}"><span class="file-ext">${e(item.name.split('.').pop().toUpperCase())}</span><div class="file-main"><strong title="${e(item.name)}">${e(item.name)}</strong></div><div class="file-actions"><button class="btn btn-quiet" type="button" data-preview="${item.index}">Bekijken</button></div></li>`).join('')}</ul>` : '';
   const fileList = files.length
-    ? (canDownload ? `${hasPreview ? viewerHtml : ''}${filesBlock(quote, { e, urlFor: (item) => `${filesUrl}/${item.key}`, zipUrl: `${filesUrl}.zip`, preview: hasPreview })}` : `<p class="muted small">${plural(fileVersions(quote).current.length, 'bestand', 'bestanden')} om te printen. Downloaden kan na accepteren.</p>`)
+    ? (canDownload ? `${hasPreview ? viewerHtml : ''}${filesBlock(quote, { e, urlFor: (item) => `${filesUrl}/${item.key}`, zipUrl: `${filesUrl}.zip`, preview: hasPreview })}` : `${hasPreview ? viewerHtml : ''}${previewList}<p class="muted small">${plural(fileVersions(quote).current.length, 'bestand', 'bestanden')} om te printen. ${hasPreview ? 'Je ziet het model zoals de klant het ziet, op schaal. ' : ''}Downloaden kan na accepteren.</p>`)
     : '<p class="muted small">Geen bestanden bij deze order.</p>';
   const feeState = isEarned(quote) ? '<p class="muted small">Verdiend: telt mee in je volgende uitbetaling. <a href="/admin/work/vergoeding">Bekijk vergoeding</a></p>' : phase === 'new' ? '<p class="muted small">Dit bedrag staat vast zodra je accepteert.</p>' : '<p class="muted small">Je verdient dit zodra de order verzonden is.</p>';
   const feePanel = `<section class="panel"><div class="panel-head"><h2>Vergoeding</h2><strong class="num">${fee.total ? euro(fee.total) : '-'}</strong></div><div class="panel-body"><dl class="spec"><dt>Printen</dt><dd>${euro(fee.print)}</dd>${fee.ship ? `<dt>Verzenden</dt><dd>${euro(fee.ship)} <span class="muted small">inpakken en wegbrengen; het label betaalt Pr3nt</span></dd><dt>Pakket</dt><dd>${e(packageOf(quote, settings).name)}</dd>` : '<dt>Verzenden</dt><dd class="muted">Niet nodig (afhalen of geen verzendkosten)</dd>'}</dl>${quote.producer && !isProducer(user) ? `<p class="muted small">Producent: ${e(producerName(quote.producer, settings))}</p>` : ''}${feeState}</div></section>`;
@@ -442,6 +469,15 @@ export function registerWorkViewRoutes(app) {
     if (!quote || !mayDownload(req.internalUser, quote)) return notFound(req, res);
     const first = String(quote.name || '').trim().split(/\s+/)[0] || 'order';
     return sendZip(res, fileVersions(quote).current, `pr3nt-${first}-${quote.id.replace(/^quote-/, '')}.zip`);
+  });
+  // 3D-voorbeeld vóór accepteren: alleen STL/OBJ, alleen orders die deze producent mag zien (findVisible), niet als download.
+  app.get('/admin/work/orders/:id/voorbeeld/:key', teamOnly, async (req, res) => {
+    const { quote } = await findVisible(req);
+    if (!quote || !(mayDownload(req.internalUser, quote) || phaseOf(quote) === 'new')) return notFound(req, res);
+    const item = findFile(quote, String(req.params.key || ''));
+    if (!item || !/\.(stl|obj)$/i.test(item.name)) return notFound(req, res);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return sendStoredFile(res, item, { inline: true });
   });
   app.get('/admin/work/orders/:id/bestanden/:key', teamOnly, async (req, res) => {
     const { quote } = await findVisible(req);

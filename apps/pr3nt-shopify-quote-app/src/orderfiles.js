@@ -101,9 +101,11 @@ export function safeDownloadName(name = 'bestand') {
   return String(name).replace(/[\r\n"\\/]/g, '-').replace(/[^\x20-\x7e]/g, '-').slice(0, 180) || 'bestand';
 }
 
-export async function sendStoredFile(res, item) {
+export async function sendStoredFile(res, item, { inline = false } = {}) {
   const file = storedPath(item.file);
   if (!file) return res.status(404).send('Bestand niet gevonden');
+  // inline: alleen voor het 3D-voorbeeld in de browser, niet als download.
+  if (inline) return res.type('application/octet-stream').sendFile(file, (error) => { if (error && !res.headersSent) res.status(404).send('Bestand niet gevonden'); });
   return res.download(file, safeDownloadName(item.name), (error) => { if (error && !res.headersSent) res.status(404).send('Bestand niet gevonden'); });
 }
 
