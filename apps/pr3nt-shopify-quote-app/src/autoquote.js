@@ -34,6 +34,10 @@ export const autoQuoteDefaults = {
   gramPrice: '0,12',
   hourPrice: '0,35',
   processing: '7,50',
+  smallBelow: '15,00',
+  smallProcessing: '4,95',
+  bulkFromGrams: '500',
+  bulkDiscount: '0,04',
   packing: '3,50',
   startMinutes: '5',
   leadDays: '5',
@@ -146,16 +150,24 @@ export async function calculateAutoQuote(quote, settings = {}, shopSettings = {}
   const good = results.filter((item) => !item.error);
   const startHours = (money(settings.startMinutes) || 0) / 60;
   const lines = [];
+  // Bulkkorting: vanaf een flinke hoeveelheid filament gaat er korting per gram af, anders wordt het onnodig duur.
+  const orderGrams = good.reduce((sum, item) => sum + item.gramsEach * item.qty, 0);
+  const basePrice = money(settings.gramPrice || autoQuoteDefaults.gramPrice);
+  const bulk = money(settings.bulkFromGrams) > 0 && orderGrams >= money(settings.bulkFromGrams) && money(settings.bulkDiscount) > 0;
+  const gramPrice = bulk ? fmt(Math.max(0.01, basePrice - money(settings.bulkDiscount))) : fmt(basePrice);
   for (const [index, item] of good.entries()) {
     const label = `${cleanName(item.name)}${item.qty > 1 ? ` · ${item.qty} stuks` : ''}`;
     const grams = item.gramsEach * item.qty;
     // Opstarten (kalibreren, opwarmen) één keer per order, bij het eerste model.
     const hours = Math.max(0.05, round(item.hoursEach * item.qty + (index === 0 ? startHours : 0), 0.05));
-    lines.push({ label: 'Filament', description: label, qty: String(grams), unit: settings.gramPrice || autoQuoteDefaults.gramPrice });
+    lines.push({ label: 'Filament', description: label, qty: String(grams), unit: gramPrice });
     lines.push({ label: 'Print-uren', description: label, qty: nl(hours), unit: settings.hourPrice || autoQuoteDefaults.hourPrice });
   }
   if (good.length) {
-    lines.push({ label: 'Verwerkingskosten', description: '', qty: '1', unit: settings.processing || autoQuoteDefaults.processing });
+    // Kleine order: lagere verwerkingskosten, anders gaan zulke orders vaak niet door.
+    const printPart = lines.reduce((sum, line) => sum + money(line.qty) * money(line.unit), 0);
+    const small = money(settings.smallBelow) > 0 && printPart < money(settings.smallBelow);
+    lines.push({ label: 'Verwerkingskosten', description: '', qty: '1', unit: small ? (settings.smallProcessing || autoQuoteDefaults.smallProcessing) : (settings.processing || autoQuoteDefaults.processing) });
     lines.push({ label: 'Verpakkingskosten', description: '', qty: '1', unit: settings.packing || autoQuoteDefaults.packing });
   }
   const pkg = choosePackage(good);
@@ -368,7 +380,7 @@ function settingsForm(settings, { saved = false, slicer = '' } = {}) {
   return `${saved ? '<div class="notice">Opgeslagen.</div>' : ''}
 <div class="detail-layout"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Prijzen</h2></div><div class="panel-body">
-${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('packing', 'Verpakkingskosten')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
+${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
 </div></section>
 <section class="panel"><div class="panel-head"><h2>Mail</h2></div><div class="panel-body">
 <label class="field"><span>Standaardtekst boven de prijs</span><textarea name="intro" rows="7" data-autosize>${escapeHtml(settings.intro)}</textarea><small class="muted">{materiaal}, {kleur}, {levertijd}, {bestanden} en {Ze zijn} worden ingevuld. Per order kun je de tekst nog aanpassen.</small></label>
@@ -405,6 +417,10 @@ export function registerAutoQuoteRoutes(app, { adminOnly, renderAdmin, pageHead,
       gramPrice: amount(body.gramPrice, current.gramPrice),
       hourPrice: amount(body.hourPrice, current.hourPrice),
       processing: amount(body.processing, current.processing),
+      smallProcessing: amount(body.smallProcessing, current.smallProcessing),
+      smallBelow: amount(body.smallBelow, current.smallBelow),
+      bulkFromGrams: amount(body.bulkFromGrams, current.bulkFromGrams),
+      bulkDiscount: amount(body.bulkDiscount, current.bulkDiscount),
       packing: amount(body.packing, current.packing),
       startMinutes: amount(body.startMinutes, current.startMinutes),
       leadDays: amount(body.leadDays, current.leadDays),
