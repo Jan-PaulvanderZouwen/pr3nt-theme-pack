@@ -37,6 +37,7 @@ import { startWebshopSync } from './webshopsync.js';
 import { registerProducerInviteRoutes } from './producerinvite.js';
 import { registerProducerViewRoutes } from './producerview.js';
 import { registerPayoutViewRoutes } from './payoutview.js';
+import { registerProducerMailingRoutes } from './producermailing.js';
 import { startProducerMail } from './producermail.js';
 import { registerPackageRoutes } from './packageroutes.js';
 import { registerLabelRoutes } from './labels.js';
@@ -371,6 +372,7 @@ if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'cla
   registerAdminViewRoutes(app);
   registerProducerViewRoutes(app);
   registerPayoutViewRoutes(app);
+  registerProducerMailingRoutes(app);
   registerWorkViewRoutes(app);
 }
 

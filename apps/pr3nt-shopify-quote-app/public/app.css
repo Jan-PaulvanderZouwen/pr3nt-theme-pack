@@ -1604,3 +1604,9 @@ body.is-login { background: var(--paper); }
 .pkg-row .check { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; white-space: nowrap; }
 @media (max-width: 1100px) { .pkg-row { grid-template-columns: 1fr 1fr 1fr; } .pkg-name { grid-column: 1 / -1; } }
 @media (max-width: 760px) { .pkg-row { grid-template-columns: 1fr 1fr; } }
+
+/* Beheer › Mailing: ontvangerslijst */
+.mailing-to { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid rgba(16, 24, 32, .07); cursor: pointer; line-height: 1.35; }
+.mailing-to:first-child { border-top: 0; }
+.mailing-to input { margin-top: 3px; flex: none; width: 16px; height: 16px; accent-color: #101820; }
+.mailing-to:has(input:disabled) { opacity: .55; cursor: default; }

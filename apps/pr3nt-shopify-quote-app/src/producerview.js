@@ -1,6 +1,7 @@
 // Het producentendashboard: Overzicht, Vergoeding, Statistieken en Account. Filament staat in workview.js (/admin/filament).
 // Productie zelf (accepteren, klaar melden, verzenden) staat in workview.js.
 import { e } from './ui/layout.js';
+import { latestMailingFor, mailingNotice } from './producermailing.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, greeting, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
@@ -47,7 +48,7 @@ function miniRow(quote, right, action = '') {
 
 // ---------- Overzicht ----------
 
-function overviewPage({ context, account, balance, user }) {
+function overviewPage({ context, account, balance, user, mailing = null }) {
   const { quotes, settings } = context;
   const fresh = quotes.filter((quote) => inProduction(quote) && phaseOf(quote) === 'new' && offeredTo(user, quote, settings));
   const making = balance.making;
@@ -66,7 +67,7 @@ function overviewPage({ context, account, balance, user }) {
     : `<div class="panel">${emptyState('Geen nieuwe orders', account.paused === 'on' ? 'Je staat op pauze.' : 'We mailen je zodra er een binnenkomt.')}</div>`;
   const pause = account.paused === 'on' ? '' : '<form method="post" action="/admin/work/pauze"><input type="hidden" name="paused" value="on"><button class="btn btn-quiet" type="submit" title="Geen nieuwe orders en mails, bijvoorbeeld tijdens vakantie">Pauze nemen</button></form>';
   const head = pageHead({ eyebrow: 'Producent', title: `${greeting()}${firstOf(account.name) ? `, ${e(firstOf(account.name))}` : ''}`, text: making.length ? `Je hebt ${plural(making.length, 'order', 'orders')} lopen.` : fresh.length ? 'Er liggen nieuwe orders voor je klaar.' : 'Rustig moment. Tijd voor een kop koffie.', actions: `<a class="btn btn-dark" href="/admin/work">Naar productie</a>${pause}` });
-  const body = `${head}${setupNotices(account)}${kpis}<div class="grid-2 even"><section class="work-group"><header><h2>Nu bij jou</h2><span class="lane-count num">${making.length}</span></header>${mine}</section><section class="work-group"><header><h2>Nieuwe orders</h2><span class="lane-count num">${fresh.length}</span><small>vergoeding vooraf bekend</small></header>${offers}</section></div>`;
+  const body = `${head}${setupNotices(account)}${mailingNotice(mailing, account)}${kpis}<div class="grid-2 even"><section class="work-group"><header><h2>Nu bij jou</h2><span class="lane-count num">${making.length}</span></header>${mine}</section><section class="work-group"><header><h2>Nieuwe orders</h2><span class="lane-count num">${fresh.length}</span><small>vergoeding vooraf bekend</small></header>${offers}</section></div>`;
   return renderAdmin({ title: 'Overzicht', user, active: 'p-home', context, body: `<div data-work-live data-refresh="60">${body}</div>` });
 }
 
@@ -157,8 +158,8 @@ const cleanText = (value = '', max = 160) => String(value || '').replace(/[<>]/g
 
 export function registerProducerViewRoutes(app) {
   app.get('/admin/work/overzicht', producerOnly, async (req, res) => {
-    const data = await load(req.internalUser);
-    res.send(overviewPage({ ...data, user: req.internalUser }));
+    const [data, mailing] = await Promise.all([load(req.internalUser), latestMailingFor(req.internalUser.username)]);
+    res.send(overviewPage({ ...data, mailing, user: req.internalUser }));
   });
 
   app.post('/admin/work/pauze', producerOnly, async (req, res) => {
