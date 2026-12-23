@@ -176,7 +176,7 @@ function printSettingsRows(quote = {}) {
   const chosen = quote.printOptions && typeof quote.printOptions === 'object' ? quote.printOptions : {};
   const has = (key) => chosen[key] !== undefined && chosen[key] !== null && chosen[key] !== '';
   const num = (value) => String(value).replace('.', ',');
-  const support = (value) => ({ auto: 'Automatisch waar nodig', ja: 'Ja', yes: 'Ja', nee: 'Nee, zonder support', no: 'Nee, zonder support' }[String(value).toLowerCase()] || String(value));
+  const support = (value) => ({ auto: 'Automatisch waar nodig', ja: 'Ja', yes: 'Ja', nee: 'Vermijden waar mogelijk', no: 'Vermijden waar mogelijk' }[String(value).toLowerCase()] || String(value));
   const rows = [
     ['layerHeight', 'Laaghoogte', (value) => `${num(value).replace(/\s*mm$/i, '')} mm`],
     ['infill', 'Infill', (value) => `${num(value).replace(/\s*%$/, '')}%`],
