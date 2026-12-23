@@ -9,6 +9,7 @@ import { fmt, money, quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalI
 import { shippingOf } from './shippingcontext.js';
 import { carrierName, trackingUrl } from './carriers.js';
 import { isPickup } from './myparcel.js';
+import { printOptionRows, hasCustomPrintOptions } from './printoptions.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -215,6 +216,7 @@ function detailsPanel(quote) {
     ['Materiaal', e(quote.material || '-')],
     ['Kleur', e(quote.color || '-')],
     ['Spoed', e(quote.rush || 'Nee')],
+    ...(hasCustomPrintOptions(quote) ? [['Printopties', printOptionRows(quote).filter((row) => row.custom).map((row) => `${e(row.label)}: ${e(row.value)}`).join('<br>')]] : []),
   ];
   const text = [quote.description, quote.note].filter(Boolean).join('\n\n');
   const dl = rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join('') + (text ? `<dt>Omschrijving</dt><dd class="text">${e(text)}</dd>` : '');
