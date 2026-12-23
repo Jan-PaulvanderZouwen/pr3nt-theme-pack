@@ -59,10 +59,10 @@ function shipPage({ context, user, flash = '', warn = '' }) {
   const made = quotes.filter((quote) => quote.myParcelShipmentId && !quote.archivedAt && ['paid', 'print_queue', 'ready_to_ship'].includes(quote.status));
   const shipments = new Map();
   made.forEach((quote) => shipments.set(quote.myParcelShipmentId, [...(shipments.get(quote.myParcelShipmentId) || []), quote]));
-  const madeRows = [...shipments.values()].map((list) => `<li class="request">${dot(list[0].color)}<span><strong>${e(list[0].name || 'Klant')}${list.length > 1 ? ` · ${list.length} orders` : ''}</strong><small>${e(list.map((quote) => quote.id).join(', '))} · ${e(list[0].producer ? nameOf(list[0].producer, settings) : 'zelf')} · ${list[0].myParcelBarcode ? 'geprint' : 'nog niet geprint'} · ${e(ago(list[0].myParcelCreatedAt))}</small></span><a class="btn btn-quiet" href="/admin/quotes/${encodeURIComponent(list[0].id)}/label" target="_blank" rel="noopener">PDF</a></li>`).join('');
+  const madeRows = [...shipments.values()].map((list) => `<li class="request">${dot(list[0].color)}<span><strong>${e(list[0].name || 'Klant')}${list.length > 1 ? ` · ${list.length} orders` : ''}</strong><small>${e(list.map((quote) => quote.id).join(', '))} · ${e(list[0].producer ? nameOf(list[0].producer, settings) : 'zelf')} · ${list[0].myParcelBarcode ? 'geprint' : 'nog niet geprint'} · ${e(ago(list[0].myParcelCreatedAt))}</small></span><a class="btn btn-quiet" href="/admin/quotes/${encodeURIComponent(list[0].id)}/label">PDF</a></li>`).join('');
   const bulk = readyGroups.length > 1 ? `<form method="post" action="/admin/verzenden/alle"><button class="btn btn-dark" type="submit">${plural(readyGroups.length, 'label', 'labels')} maken voor alles wat klaar is</button></form>` : '';
   const text = readyRows
-    ? `${plural(groups.filter((group) => group.ready.length).length, 'pakket wacht', 'pakketten wachten')} op een label. Orders naar hetzelfde adres gaan samen in één pakket, met één label.`
+    ? `${plural(groups.filter((group) => group.ready.length).length, 'pakket wacht', 'pakketten wachten')} op een label. Producenten maken het label ook zelf zodra de print klaar is; hier kun je het voor ze doen. Orders naar hetzelfde adres gaan samen in één pakket, met één label.`
     : 'Nog niks klaar om te versturen. Zodra een producent een order klaar meldt, maak je hier het label.';
   const head = pageHead({ eyebrow: 'Werk', title: 'Verzenden', text: e(text), actions: bulk });
   const laterList = later.length ? `<details class="reveal"><summary class="btn btn-quiet">Nog in productie (${later.length})</summary><div class="work-group">${later.map(row).join('')}</div></details>` : '';
@@ -73,7 +73,15 @@ function shipPage({ context, user, flash = '', warn = '' }) {
 }
 
 // Eén zending voor een setje orders (zelfde producent en adres). Geeft { quotes, error } terug.
-async function makeLabel(ids = []) {
+// notify: false als de producent het label zelf maakt; die krijgt het dan direct op het scherm en per mail.
+// Eén zending tegelijk per order: een dubbele klik maakt zo nooit twee (betaalde) labels.
+const busy = new Set();
+export async function makeLabel(ids = [], { notify = true } = {}) {
+  if (ids.some((id) => busy.has(id))) return { error: 'Dit label wordt al gemaakt. Ververs de pagina over een paar seconden.' };
+  ids.forEach((id) => busy.add(id));
+  try { return await makeLabelNow(ids, notify); } finally { ids.forEach((id) => busy.delete(id)); }
+}
+async function makeLabelNow(ids, notify) {
   const quotes = await readQuotes();
   const bundle = ids.map((id) => quotes.find((quote) => quote.id === id && !quote.archivedAt)).filter(Boolean);
   if (!bundle.length) return { error: 'Order niet gevonden.' };
@@ -92,7 +100,7 @@ async function makeLabel(ids = []) {
     updated.push(quote);
   });
   await writeQuotes(latest);
-  notifyLabelsReady(updated).catch((error) => console.warn('[producent-mail] labelmail niet verstuurd:', error.message));
+  if (notify) notifyLabelsReady(updated).catch((error) => console.warn('[producent-mail] labelmail niet verstuurd:', error.message));
   return { quotes: updated };
 }
 
@@ -153,7 +161,7 @@ export function registerPayoutViewRoutes(app) {
   app.get('/admin/verzenden', admin, async (req, res) => {
     const context = await adminContext(req.internalUser);
     const made = Number(req.query.made || 0);
-    res.send(shipPage({ context, user: req.internalUser, flash: made ? `${plural(made, 'label', 'labels')} gemaakt. De producent krijgt een mail dat het klaarstaat.` : '', warn: String(req.query.error || '').slice(0, 300) }));
+    res.send(shipPage({ context, user: req.internalUser, flash: made ? `${plural(made, 'label', 'labels')} gemaakt. De producent krijgt het label als PDF per mail.` : '', warn: String(req.query.error || '').slice(0, 300) }));
   });
 
   app.post('/admin/verzenden/label', admin, async (req, res) => {

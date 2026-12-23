@@ -39,6 +39,7 @@ import { registerProducerViewRoutes } from './producerview.js';
 import { registerPayoutViewRoutes } from './payoutview.js';
 import { startProducerMail } from './producermail.js';
 import { registerPackageRoutes } from './packageroutes.js';
+import { registerLabelRoutes } from './labels.js';
 import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -374,6 +375,7 @@ if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'cla
 }
 
 registerPackageRoutes(app);
+registerLabelRoutes(app);
 registerQuoteReminderRoutes(app);
 registerQuoteContextRoutes(app);
 registerShippingContextRoutes(app);

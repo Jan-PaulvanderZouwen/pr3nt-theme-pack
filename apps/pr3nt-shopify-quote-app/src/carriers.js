@@ -10,12 +10,16 @@ export const carriers = [
   { id: 'other', name: 'Anders (plak de volledige link)' },
 ];
 
-// Zonder gekozen vervoerder: UPS-codes beginnen met 1Z, verder PostNL (MyParcel-standaard).
+const byId = (id) => carriers.find((carrier) => carrier.id === id);
+// Zonder gekozen vervoerder: de vervoerder van de MyParcel-zending, anders herkennen aan de code
+// (UPS begint met 1Z, PostNL met 3S). Verder is DHL de standaard.
 export function carrierOf(quote = {}) {
-  const chosen = carriers.find((carrier) => carrier.id === quote.trackingCarrier);
+  const chosen = byId(quote.trackingCarrier) || byId(quote.myParcelCarrier);
   if (chosen) return chosen;
-  if (/^1Z/i.test(String(quote.trackingCode || '').trim())) return carriers.find((carrier) => carrier.id === 'ups');
-  return carriers[0];
+  const code = String(quote.trackingCode || quote.myParcelBarcode || '').trim();
+  if (/^1Z/i.test(code)) return byId('ups');
+  if (/^3S/i.test(code)) return byId('postnl');
+  return byId('dhl');
 }
 
 export function carrierName(quote = {}) {

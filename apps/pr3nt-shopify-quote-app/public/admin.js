@@ -217,9 +217,13 @@
         if (firstEmpty) firstEmpty.focus();
       }
     });
-    document.addEventListener('change', function (event) {
-      if (event.target.name === 'packageSize') { applyPackage(false); recalc(); }
+    // Ook bij een klik op de maat die al gekozen is: dan komt er geen 'change', maar de verzendregel moet wel kloppen.
+    document.addEventListener('click', function (event) {
+      if (event.target.name === 'packageSize') { applyPackage(false); recalc(); markDirty(); }
     });
+    // Nieuwe offerte: de standaardmaat staat al aangevinkt, dus zet de verzendregel er meteen bij.
+    var pkgBox = document.querySelector('[data-packages]');
+    if (pkgBox && pkgBox.hasAttribute('data-fresh') && !shippingRow()) applyPackage(false, true);
     recalc();
   }
 
@@ -229,7 +233,7 @@
       return /verzend|shipping|porto/i.test(row.querySelector('[name="lineLabel"]').value);
     });
   }
-  function applyPackage(fromTemplate) {
+  function applyPackage(fromTemplate, asNewRow) {
     var box = document.querySelector('[data-packages]');
     var picked = box && box.querySelector('[name="packageSize"]:checked');
     if (!picked || !lines || box.hasAttribute('data-paid')) return;
@@ -242,7 +246,7 @@
     }
     if (!row) {
       if (fromTemplate) return;
-      var empty = Array.prototype.find.call(lines.querySelectorAll('[data-line]'), isEmptyLine);
+      var empty = asNewRow ? null : Array.prototype.find.call(lines.querySelectorAll('[data-line]'), isEmptyLine);
       row = empty || addLine();
     }
     row.querySelector('[name="lineLabel"]').value = picked.getAttribute('data-line-label');

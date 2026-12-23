@@ -12,7 +12,8 @@ export function registerPackageRoutes(app) {
       const quote = quotes.find((item) => item.id === req.params.id);
       // Betaald is betaald: dan verandert alleen de maat voor het label, niet wat de klant betaalt.
       if (!quote || quote.paidAt || ['paid', 'print_queue', 'ready_to_ship', 'shipped', 'delivered'].includes(quote.status)) return next();
-      applyPackageToBody(req.body, settings);
+      const fresh = !(Array.isArray(quote.quoteLines) && quote.quoteLines.some((line) => String(line?.label || '').trim()));
+      applyPackageToBody(req.body, settings, { fresh });
     } catch (error) {
       console.warn('Pakketmaat kon niet worden toegepast:', error.message);
     }
