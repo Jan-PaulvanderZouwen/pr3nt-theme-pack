@@ -40,6 +40,8 @@ export const autoQuoteDefaults = {
   bulkDiscount: '0,04',
   packing: '3,50',
   startMinutes: '5',
+  gramFactor: '1,5',
+  hourFactor: '2',
   leadDays: '5',
   signature: 'Jan-Paul van der Zouwen',
   intro: defaultIntro,
@@ -140,8 +142,11 @@ export async function calculateAutoQuote(quote, settings = {}, shopSettings = {}
     const result = await analyseFile(file, options);
     result.qty = quantityOf(file, quote);
     if (!result.error) {
-      result.gramsEach = Math.max(1, Math.ceil(result.grams));
-      result.hoursEach = result.minutes / 60;
+      // Bewust ruim rekenen: de slicer is optimistisch (Bambu-snelheden, geen misprints of nabewerking).
+      result.slicerGrams = Math.round(result.grams * 10) / 10;
+      result.slicerHours = Math.round((result.minutes / 60) * 100) / 100;
+      result.gramsEach = Math.max(1, Math.ceil(result.grams * (money(settings.gramFactor) || 1)));
+      result.hoursEach = (result.minutes / 60) * (money(settings.hourFactor) || 1);
       if (result.size && result.size.some((value) => value > 256)) result.warning = 'Groter dan het printbed (25,6 cm): moet in delen of geschaald.';
       if (result.size && Math.max(...result.size) < 3) result.warning = 'Erg klein (onder 3 mm): misschien in de verkeerde eenheid getekend.';
     }
@@ -380,7 +385,7 @@ function settingsForm(settings, { saved = false, slicer = '' } = {}) {
   return `${saved ? '<div class="notice">Opgeslagen.</div>' : ''}
 <div class="detail-layout"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Prijzen</h2></div><div class="panel-body">
-${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
+${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('gramFactor', 'Marge op filament (keer)', 'Bijv. 1,5 = 50% meer gram dan de slicer zegt.')}${field('hourFactor', 'Marge op printuren (keer)', 'Bijv. 2 = twee keer de slicertijd.')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
 </div></section>
 <section class="panel"><div class="panel-head"><h2>Mail</h2></div><div class="panel-body">
 <label class="field"><span>Standaardtekst boven de prijs</span><textarea name="intro" rows="7" data-autosize>${escapeHtml(settings.intro)}</textarea><small class="muted">{materiaal}, {kleur}, {levertijd}, {bestanden} en {Ze zijn} worden ingevuld. Per order kun je de tekst nog aanpassen.</small></label>
@@ -423,6 +428,8 @@ export function registerAutoQuoteRoutes(app, { adminOnly, renderAdmin, pageHead,
       bulkDiscount: amount(body.bulkDiscount, current.bulkDiscount),
       packing: amount(body.packing, current.packing),
       startMinutes: amount(body.startMinutes, current.startMinutes),
+      gramFactor: amount(body.gramFactor, current.gramFactor),
+      hourFactor: amount(body.hourFactor, current.hourFactor),
       leadDays: amount(body.leadDays, current.leadDays),
       signature: String(body.signature || '').replace(/[<>]/g, '').trim().slice(0, 120) || current.signature,
       intro: String(body.intro || '').replace(/\r\n/g, '\n').trim().slice(0, 3000) || defaultIntro,
@@ -472,7 +479,7 @@ export function autoQuoteSummary(quote, { e = escapeHtml } = {}) {
   const rows = (auto.files || []).map((file) => {
     if (file.error) return `<li><strong>${e(file.name)}</strong> <span class="muted small">${e(file.error)}</span></li>`;
     const size = Array.isArray(file.size) ? `${file.size.map((value) => nl(value / 10, 1)).join(' × ')} cm` : '';
-    const bits = [size, `${nl(file.gramsEach, 0)} g`, hoursNl(file.hoursEach), file.qty > 1 ? `${file.qty} stuks` : '', file.support ? 'met support' : 'zonder support'].filter(Boolean).join(' · ');
+    const bits = [size, `${nl(file.gramsEach, 0)} g`, hoursNl(file.hoursEach), file.qty > 1 ? `${file.qty} stuks` : '', file.support ? 'met support' : 'zonder support', file.slicerGrams ? `${file.source === 'schatting' ? 'zonder marge' : 'slicer'} ${nl(file.slicerGrams, 0)} g, ${hoursNl(file.slicerHours)}` : ''].filter(Boolean).join(' · ');
     return `<li><strong>${e(file.name)}</strong> <span class="muted small">${e(bits)}${file.source === 'schatting' ? ' · geschat' : ''}</span>${file.warning ? `<br><span class="small" style="color:#b54708">${e(file.warning)}</span>` : ''}</li>`;
   }).join('');
   const opts = auto.options || {};
