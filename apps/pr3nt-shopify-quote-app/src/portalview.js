@@ -125,7 +125,7 @@ function heading(quote, state) {
     accepted: ['Akkoord ontvangen', 'We zetten de betaallink voor je klaar. We starten met printen zodra de betaling binnen is.'],
     paid: ['Betaling ontvangen', quote.scheduledEndAt ? 'Bedankt. Je print is ingepland, hieronder zie je wanneer hij klaar is.' : 'Bedankt. We plannen je print in en laten het weten zodra hij op de printer ligt.'],
     print_queue: ['Je print wordt gemaakt', 'Je model staat in de wachtrij of ligt op de printer.'],
-    ready_to_ship: ['Klaar voor verzending', 'Je print is klaar en wordt verpakt.'],
+    ready_to_ship: ['Klaar voor verzending', quote.trackingCode ? `Je print is klaar en ingepakt. Het pakket gaat met ${carrierName(quote)}; zodra het is gescand, zie je via track & trace waar het is.` : 'Je print is klaar en wordt verpakt.'],
     shipped: ['Je pakket is onderweg', quote.trackingCode ? `Je pakket is verstuurd met ${carrierName(quote)}. Hiernaast volg je waar hij nu is.` : 'Je pakket is aan de vervoerder meegegeven.'],
     delivered: ['Geleverd', 'Veel plezier met je print. We horen graag hoe hij is bevallen.'],
   };
@@ -159,7 +159,8 @@ function actionPanel(quote, state) {
   if (state.canPay) {
     return `<div class="action"><span class="label">Openstaand bedrag</span>${amount}<a class="btn btn-primary" href="/portal/${token}/pay">Betaal veilig via Mollie</a>${addressHint}<p>Je betaalt met iDEAL of Bancontact.</p></div>`;
   }
-  if (state.status === 'shipped' && quote.trackingCode) {
+  // Track & trace tonen zodra hij er is, ook als het pakket nog wordt weggebracht.
+  if ((state.status === 'shipped' || state.status === 'ready_to_ship') && quote.trackingCode) {
     return `<div class="action"><span class="label">Track & trace</span>${trackingUrl(quote, shippingOf(quote)) ? `<a class="btn btn-primary" href="${e(trackingUrl(quote, shippingOf(quote)))}" target="_blank" rel="noopener">Volg je pakket</a>` : ''}<div class="code"><span>${e(quote.trackingCode)}</span><button class="btn btn-quiet" type="button" data-copy="${e(quote.trackingCode)}">Kopiëren</button></div><p>Verstuurd met ${e(carrierName(quote))}.</p></div>`;
   }
   if (state.paid && state.status !== 'delivered' && state.status !== 'shipped' && addressHint) {

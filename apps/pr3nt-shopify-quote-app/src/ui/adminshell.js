@@ -233,7 +233,6 @@ function navGroups(user, env, counts = {}) {
   const work = [
     ['orders', '/admin', 'Orders', counts.orders, 'orders'],
     ['work', '/admin/work', 'Productie', counts.work, 'work'],
-    ['ship', '/admin/verzenden', 'Verzenden', counts.ship, 'ship'],
     ['filament', '/admin/filament', 'Filament', counts.filament, 'filament'],
   ].filter(([key]) => isAdmin(user) || !['orders', 'ship'].includes(key));
   const manage = isAdmin(user) ? [
