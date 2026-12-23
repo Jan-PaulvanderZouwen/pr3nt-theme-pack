@@ -2,6 +2,7 @@
 import { readQuotes } from '../admin.js';
 import { readSettings, estimatedPrintHours, chargedShipping, isPickup } from '../myparcel.js';
 import { readFilament, stockRows } from '../filament.js';
+import { readSeen, stockKey } from '../filamentseen.js';
 import { money, quoteSubtotalExVat } from '../vat.js';
 import { nowWallClock, wallClock } from './adminshell.js';
 
@@ -94,13 +95,27 @@ export function conversation(quote) {
   return (Array.isArray(quote.messages) ? quote.messages : []).filter((message) => message && message.text);
 }
 
-// Laatste echte bericht is van de klant: die wacht op antwoord.
-export function waitsForReply(quote) {
-  const messages = conversation(quote).filter((message) => !isSystemMessage(message));
-  const last = messages[messages.length - 1];
-  if (!last || last.from !== 'klant') return false;
+// Automatische klantregels (akkoord, review) zijn geen vraag: daar hoef je niet op te antwoorden.
+const customerAutoPattern = /^(ik ga akkoord met de offerte|review \(\d\/5\))/i;
+
+// Telt dit bericht van pr3nt als antwoord? Berichten die jij of een producent typt wel, automatische regels niet.
+function isReply(message = {}) {
+  if (message.from === 'klant') return false;
+  return Boolean(message.manual || message.producer) || !isSystemMessage(message);
+}
+
+// De klant wacht op antwoord als zijn laatste vraag nieuwer is dan het laatste antwoord én nog niet gelezen is.
+// Gelezen = je hebt de order geopend nadat het bericht binnenkwam (messagesReadAt, gezet in adminview.js).
+export function waitsForReply(quote, { ignoreRead = false } = {}) {
+  const messages = conversation(quote);
+  const question = [...messages].reverse().find((message) => message.from === 'klant' && !customerAutoPattern.test(String(message.text || '').trim()));
+  if (!question) return false;
+  const asked = new Date(question.createdAt || 0).getTime();
+  const answered = messages.filter(isReply).some((message) => new Date(message.createdAt || 0).getTime() >= asked);
+  if (answered) return false;
+  if (!ignoreRead && quote.messagesReadAt && new Date(quote.messagesReadAt).getTime() >= asked) return false;
   if (!['shipped', 'delivered'].includes(quote.status)) return true;
-  return Date.now() - new Date(last.createdAt || 0).getTime() < 1000 * 60 * 60 * 24 * 7;
+  return Date.now() - asked < 1000 * 60 * 60 * 24 * 7;
 }
 
 export function lastActivity(quote) {
@@ -174,26 +189,28 @@ export const lowStockGrams = 300;
 
 // Alles wat de zijbalk nodig heeft: tellers en printers.
 export async function adminContext(user, preloaded = {}) {
-  const [quotes, settings, filament] = await Promise.all([
+  const [quotes, settings, filament, seen] = await Promise.all([
     preloaded.quotes || readQuotes(),
     preloaded.settings || readSettings(),
     preloaded.filament || readFilament(),
+    readSeen(),
   ]);
   const active = quotes.filter((quote) => !quote.archivedAt);
   const ordersWaiting = active.filter((quote) => needsQuote(quote) || waitsForReply(quote) || quote.status === 'ready_to_ship').length;
   const toPlan = active.filter(needsPlanning).length;
   const stock = stockRows(filament, quotes, settings, user || { role: 'admin' });
   const openRequests = filament.requests.filter((request) => request.status === 'aangevraagd' && (user?.role === 'admin' || request.worker === user?.username)).length;
-  const low = stock.filter((row) => row.deliveredGrams > 0 && row.availableGrams < lowStockGrams).length;
+  // Alleen spoelen die bijna op zijn én die je nog niet op de filamentpagina hebt gezien.
+  const seenKeys = new Set(seen[String(user?.username || '').toLowerCase()] || []);
+  const low = stock.filter((row) => row.deliveredGrams > 0 && row.availableGrams < lowStockGrams && !seenKeys.has(stockKey(row))).length;
   return {
     quotes,
     settings,
     filament,
     counts: {
-      orders: ordersWaiting, work: toPlan, filament: user?.role === 'admin' ? openRequests || low : low,
+      orders: ordersWaiting, work: toPlan, filament: user?.role === 'admin' ? openRequests + low : low,
       // Klaar gemeld, klant betaalde verzending, maar nog geen label: dat wacht op jou bij Verzenden.
       ship: active.filter((quote) => quote.status === 'ready_to_ship' && chargedShipping(quote) && !isPickup(quote) && !quote.myParcelShipmentId && !String(quote.trackingCode || '').trim()).length,
     },
-    printers: printerStates(quotes, settings),
   };
 }

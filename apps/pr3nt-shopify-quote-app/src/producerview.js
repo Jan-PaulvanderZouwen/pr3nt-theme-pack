@@ -2,7 +2,7 @@
 // Productie zelf (accepteren, klaar melden, verzenden) staat in workview.js.
 import { e } from './ui/layout.js';
 import { latestMailingFor, mailingNotice } from './producermailing.js';
-import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, greeting, hoursText } from './ui/adminshell.js';
+import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
 import { inProduction, phaseOf, offeredTo, producerFee, accountOf, sameUser } from './producers.js';
@@ -56,18 +56,18 @@ function overviewPage({ context, account, balance, user, mailing = null }) {
   const toReceive = balance.total + balance.waitingTotal;
   const kpis = `<section class="kpis kpis-3">${[
     kpi('Te ontvangen', e(euro(toReceive)), balance.waiting.length ? `${e(euro(balance.waitingTotal))} wordt nu overgemaakt` : balance.orders.length ? `${plural(balance.orders.length, 'verzonden order', 'verzonden orders')}` : 'Verdiend zodra een order verzonden is', 0),
-    kpi('Bij jou in productie', String(making.length), making.length ? `Goed voor ${e(euro(balance.coming))}` : 'Even niks', 1),
+    kpi('Bij jou in productie', String(making.length), making.length ? `Goed voor ${e(euro(balance.coming))}` : 'Geen orders', 1),
     kpi('Nieuwe orders', String(fresh.length), fresh.length ? 'Wie het eerst accepteert, krijgt hem' : account.paused === 'on' ? 'Je staat op pauze' : 'Je krijgt een mail bij een nieuwe', 2),
   ].join('')}</section>`;
   const stepText = (quote) => (quote.status === 'ready_to_ship' ? (quote.myParcelShipmentId ? '<strong>Label klaar</strong><small>Printen en wegbrengen</small>' : '<strong>Label maken</strong><small>Print is klaar, maak het label</small>') : `<strong>Printen</strong><small>${e(hoursText(printHours(quote)))} · ${e(ago(quote.producerAcceptedAt))} geaccepteerd</small>`);
   const mine = making.length
     ? making.map((quote) => miniRow(quote, stepText(quote), `<a class="btn" href="${orderHref(quote)}">Open</a>`)).join('')
-    : `<div class="panel">${emptyState('Niks in productie', fresh.length ? 'Kijk hiernaast: er wachten nieuwe orders.' : 'Zodra je een order accepteert, staat hij hier.')}</div>`;
+    : `<div class="panel">${emptyState('Niks in productie', fresh.length ? '' : 'Een order die je accepteert, komt hier te staan.')}</div>`;
   const offers = fresh.length
     ? fresh.slice(0, 4).map((quote) => miniRow(quote, `<strong>${e(euro(producerFee(quote).total))}</strong><small>${e(hoursText(printHours(quote)))} printen</small>`, `<form method="post" action="${orderHref(quote)}/accept"><button class="btn btn-dark" type="submit">Accepteren</button></form>`)).join('') + (fresh.length > 4 ? `<a class="btn btn-quiet" href="/admin/work">Alle ${fresh.length} nieuwe orders →</a>` : '')
-    : `<div class="panel">${emptyState('Geen nieuwe orders', account.paused === 'on' ? 'Je staat op pauze.' : 'We mailen je zodra er een binnenkomt.')}</div>`;
+    : `<div class="panel">${emptyState('Geen nieuwe orders', account.paused === 'on' ? 'Je staat op pauze.' : 'Je krijgt een mail bij een nieuwe order.')}</div>`;
   const pause = account.paused === 'on' ? '' : '<form method="post" action="/admin/work/pauze"><input type="hidden" name="paused" value="on"><button class="btn btn-quiet" type="submit" title="Geen nieuwe orders en mails, bijvoorbeeld tijdens vakantie">Pauze nemen</button></form>';
-  const head = pageHead({ eyebrow: 'Producent', title: `${greeting()}${firstOf(account.name) ? `, ${e(firstOf(account.name))}` : ''}`, text: making.length ? `Je hebt ${plural(making.length, 'order', 'orders')} lopen.` : fresh.length ? 'Er liggen nieuwe orders voor je klaar.' : 'Rustig moment. Tijd voor een kop koffie.', actions: `<a class="btn btn-dark" href="/admin/work">Naar productie</a>${pause}` });
+  const head = pageHead({ title: 'Overzicht', text: making.length ? `Je hebt ${plural(making.length, 'order', 'orders')} lopen.` : fresh.length ? 'Er zijn nieuwe orders.' : 'Geen lopende orders.', actions: `<a class="btn btn-dark" href="/admin/work">Naar productie</a>${pause}` });
   const body = `${head}${setupNotices(account)}${mailingNotice(mailing, account)}${kpis}<div class="grid-2 even"><section class="work-group"><header><h2>Nu bij jou</h2><span class="lane-count num">${making.length}</span></header>${mine}</section><section class="work-group"><header><h2>Nieuwe orders</h2><span class="lane-count num">${fresh.length}</span><small>vergoeding vooraf bekend</small></header>${offers}</section></div>`;
   return renderAdmin({ title: 'Overzicht', user, active: 'p-home', context, body: `<div data-work-live data-refresh="60">${body}</div>` });
 }
@@ -89,7 +89,7 @@ function payoutPage({ context, balance, account, user, flash = '' }) {
   const history = [...balance.waiting, ...balance.paid].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const historyList = history.length ? `<ul class="request-list">${history.map((payout) => `<li class="request"><span><strong>${e(euro(payout.total))} · ${e(payout.reference)}</strong><small>${plural(payout.orders.length, 'order', 'orders')}${payout.charges?.length ? ` · ${e(euro(payout.chargesTotal))} filament verrekend` : ''} · ${e(payout.status === 'paid' ? `betaald ${dateText(payout.paidAt)}` : `klaargezet ${dateText(payout.createdAt)}`)}</small></span><span class="pill ${payout.status === 'paid' ? 'ok' : 'wait'}">${payout.status === 'paid' ? 'Betaald' : 'Wordt overgemaakt'}</span></li>`).join('')}</ul>` : '<p class="empty">Nog geen uitbetalingen.</p>';
   const iban = validIban(account.iban) ? `Uitbetaling naar <strong>${e(formatIban(account.iban))}</strong>${account.accountName ? ` t.n.v. ${e(account.accountName)}` : ''}. <a href="/admin/work/account#uitbetaling">Wijzigen</a>` : '<strong>Nog geen IBAN.</strong> <a href="/admin/work/account#uitbetaling">Vul hem in</a> zodat we je kunnen uitbetalen.';
-  const head = pageHead({ eyebrow: 'Producent', title: 'Vergoeding', text: 'Per order zie je vooraf wat je krijgt: printen plus een vast bedrag voor inpakken en wegbrengen. Het verzendlabel betaalt Pr3nt.' });
+  const head = pageHead({ title: 'Vergoeding', text: 'Per order zie je vooraf wat je krijgt: printen plus een vast bedrag voor inpakken en wegbrengen. Het verzendlabel betaalt Pr3nt.' });
   const body = `${flash ? notice(flash) : ''}${head}${kpis}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Nog te verrekenen</h2></div><div class="panel-body">${open}${coming}</div></section><div class="stack"><section class="panel"><div class="panel-head"><h2>Zo werkt uitbetalen</h2></div><div class="panel-body"><ol class="steps-list"><li>Een order telt mee zodra je hem op <strong>Verzonden</strong> zet.</li><li>Pr3nt zet periodiek alles wat open staat in één uitbetaling.</li><li>Je krijgt een mail met de specificatie zodra het geld is overgemaakt.</li></ol><p class="muted small">${iban}</p></div></section><section class="panel"><div class="panel-head"><h2>Uitbetalingen</h2></div><div class="panel-body">${historyList}</div></section></div></div>`;
   return renderAdmin({ title: 'Vergoeding', user, active: 'p-pay', context, body });
 }
@@ -133,7 +133,7 @@ function statsPage({ context, user }) {
   const top = [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
   const topMax = Math.max(1, ...top.map(([, count]) => count));
   const materials = top.length ? `<ul class="hbars">${top.map(([label, count], index) => `<li style="--w:${(count / topMax) * 100}%;--i:${index}"><span>${e(label)}</span><i></i><strong class="num">${count}</strong></li>`).join('')}</ul>` : '<p class="empty">Nog geen geleverde orders.</p>';
-  const head = pageHead({ eyebrow: 'Producent', title: 'Statistieken', text: done.length ? `Je hebt ${plural(done.length, 'order', 'orders')} geleverd via Pr3nt. Mooi werk.` : 'Zodra je eerste order verzonden is, zie je hier je cijfers.' });
+  const head = pageHead({ title: 'Statistieken', text: done.length ? `Je hebt ${plural(done.length, 'order', 'orders')} geleverd via Pr3nt. Mooi werk.` : 'Zodra je eerste order verzonden is, zie je hier je cijfers.' });
   return renderAdmin({ title: 'Statistieken', user, active: 'p-stats', context, body: `${head}${kpis}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Verdiend</h2><span class="muted small">laatste 6 maanden</span></div><div class="panel-body">${chart}</div></section><section class="panel"><div class="panel-head"><h2>Wat je print</h2></div><div class="panel-body">${materials}</div></section></div>` });
 }
 
@@ -141,7 +141,7 @@ function statsPage({ context, user }) {
 
 function accountPage({ context, account, user, flash = '', error = '' }) {
   const toggle = (name, checked, label, hint) => `<label class="toggle"><input type="checkbox" name="${name}" value="on" ${checked ? 'checked' : ''}><span>${label}${hint ? `<br><small class="muted">${hint}</small>` : ''}</span></label>`;
-  const head = pageHead({ eyebrow: 'Producent', title: 'Account', text: 'Je gegevens, uitbetaling en meldingen.' });
+  const head = pageHead({ title: 'Account', text: 'Je gegevens, uitbetaling en meldingen.' });
   const form = `<form method="post" action="/admin/work/account" class="settings" data-dirty-form><div class="grid-2"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Jij</h2></div><div class="panel-body"><div class="field-grid"><label class="field"><span>Naam</span><input name="name" value="${e(account.name || '')}" required maxlength="120"></label><label class="field"><span>Telefoon <small>(alleen voor Pr3nt)</small></span><input name="phone" value="${e(account.phone || '')}" maxlength="40" inputmode="tel"></label><label class="field wide"><span>E-mail voor meldingen</span><input name="email" type="email" value="${e(account.email || account.username)}" required maxlength="160"><small>Inloggen blijft met ${e(account.username)}.</small></label></div></div></section>
 <section class="panel" id="adres"><div class="panel-head"><h2>Afleveradres</h2>${hasAddress(account) ? '<span class="pill ok">Ingevuld</span>' : '<span class="pill wait">Nog invullen</span>'}</div><div class="panel-body"><div class="field-grid"><label class="field wide"><span>Straat en huisnummer</span><input name="street" value="${e(account.street || '')}" maxlength="160" autocomplete="street-address"></label><label class="field"><span>Postcode</span><input name="postalCode" value="${e(account.postalCode || '')}" maxlength="12" autocomplete="postal-code"></label><label class="field"><span>Plaats</span><input name="city" value="${e(account.city || '')}" maxlength="80" autocomplete="address-level2"></label></div><p class="muted small">Hier sturen we filament naartoe dat je via Pr3nt bestelt.</p></div></section>

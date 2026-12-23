@@ -19,8 +19,9 @@ import { viewerScript } from './portalview.js';
 import { notifyProducerAccepted } from './producermail.js';
 import { readPayouts, balanceOf, isEarned, feeLine, availableFor } from './payouts.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
-import { stockRows, workerLabel, optionList, filamentCheck, readFilament, orderGrams, shopQuote, shopColors } from './filament.js';
+import { stockRows, workerLabel, optionList, filamentCheck, readFilament, orderGrams, shopQuote, shopColors, orderSpool, orderDeducted, deductForOrder } from './filament.js';
 import { humanize } from './sitecontent.js';
+import { markSeen } from './filamentseen.js';
 import { quoteTotalInclVat, money, vatRatePercent } from './vat.js';
 import { packageOptions, packageOf, defaultPackageId, myParcelTypes, myParcelCarriers } from './packages.js';
 import { carrierName } from './carriers.js';
@@ -104,23 +105,43 @@ function stockCheck(quote, user, context) {
   return filamentCheck(quote, user.username, context.filament || { deliveries: [], usage: [], requests: [] });
 }
 
-function rowAction(quote, user, check = null) {
+// 'Print is klaar': vragen of het filament van de voorraad af moet. Alleen als de filamentwaarschuwing van de
+// producent aan staat, de order een aantal gram heeft en er een passende spoel op voorraad is.
+function deductQuestion(quote, user, context) {
+  const printer = String(quote.producer || user.username || '').toLowerCase();
+  const filament = context.filament || { deliveries: [], usage: [], requests: [] };
+  if (stockCheckOff({ username: printer }, context.settings) || orderDeducted(quote, filament)) return null;
+  const need = orderGrams(quote);
+  const spool = need ? orderSpool(quote, printer, filament) : null;
+  return spool ? { need, spool } : null;
+}
+
+function doneButton(quote, user, context, label = 'Klaar ✓') {
+  const action = `/admin/work/orders/${encodeURIComponent(quote.id)}/status`;
+  const ask = deductQuestion(quote, user, context);
+  if (!ask) return `<form method="post" action="${action}"><button class="btn btn-primary" type="submit" name="status" value="ready_to_ship">${label}</button></form>`;
+  const id = `dlg-done-${e(quote.id)}`;
+  const spool = [quote.material, quote.color].filter(Boolean).join(' ');
+  return `<button class="btn btn-primary" type="button" data-open="${id}">${label}</button><dialog id="${id}" aria-labelledby="${id}-title"><div class="panel-head"><h2 id="${id}-title">Filament van de voorraad afhalen?</h2></div><form class="panel-body form" method="post" action="${action}"><input type="hidden" name="status" value="ready_to_ship"><p>Deze order gebruikt ongeveer ${e(grams(ask.need))} ${e(spool)}. Je hebt nu ${e(grams(Math.max(0, ask.spool.availableGrams)))} op voorraad.</p><label class="field"><span>Verbruikt (gram)</span><input class="form-control" name="deductGrams" type="number" min="1" step="1" inputmode="numeric" value="${e(String(Math.round(ask.need)))}"></label><div class="btn-row"><button class="btn btn-dark" type="submit" name="deduct" value="1">Ja, afhalen</button><button class="btn" type="submit" name="deduct" value="0">Nee</button></div></form></dialog>`;
+}
+
+function rowAction(quote, user, check = null, context = {}) {
   const action = `/admin/work/orders/${encodeURIComponent(quote.id)}`;
   const phase = phaseOf(quote);
   if (phase === 'new') return acceptButton(action, check);
   if (!isMine(user, quote)) return '';
-  if (phase === 'making') return `<form method="post" action="${action}/status"><button class="btn btn-primary" type="submit" name="status" value="ready_to_ship">Klaar ✓</button></form>`;
+  if (phase === 'making') return doneButton(quote, user, context);
   if (waitsForLabel(quote)) return `<a class="btn btn-dark" href="/admin/labels?ids=${encodeURIComponent(quote.id)}">Label maken</a>`;
   const label = quote.myParcelShipmentId ? `<a class="btn" href="/admin/quotes/${encodeURIComponent(quote.id)}/label">Label</a>` : '';
   return `${label}<form method="post" action="${action}/status"><button class="btn btn-dark" type="submit" name="status" value="shipped">Verzonden</button></form>`;
 }
 
-function productionRow(quote, user, settings, moved, check = null) {
+function productionRow(quote, user, settings, moved, check = null, context = {}) {
   const who = isProducer(user)
     ? (phaseOf(quote) === 'new' ? `<strong>${feeText(quote) || 'Vergoeding volgt'}</strong><small>Voor jou</small>` : `<strong>${feeText(quote)}</strong><small>Geaccepteerd ${e(ago(quote.producerAcceptedAt))}</small>`)
     : (() => { const fee = producerFee(quote).total; const pay = fee ? `<small>Vergoeding ${euro(fee)}</small>` : ''; return quote.producer ? `<strong>${e(producerName(quote.producer, settings))}</strong>${pay}` : `<strong class="muted">Nog niemand</strong>${pay}`; })();
   const meta = [quote.material, quote.color].filter(Boolean).join(' · ') || 'Print';
-  return `<article class="job-row${isRush(quote) ? ' is-rush' : ''}${moved ? ' is-moved' : ''}" id="q-${e(quote.id)}" style="--c:${swatch(quote.color)}"><div class="row-main"><strong><a href="${orderLink(quote, user)}">${e(orderTitle(quote, user))}</a>${isRush(quote) ? ' <em class="tag-rush">Spoed</em>' : ''}</strong><small>${dot(quote.color)}${e(meta)} · <span class="mono">${e(quote.id)}</span></small>${checkLine(check)}</div><div class="row-when">${who}</div><div class="row-hours num">${e(hoursText(printHours(quote)))}</div><div class="row-action">${rowAction(quote, user, check)}</div></article>`;
+  return `<article class="job-row${isRush(quote) ? ' is-rush' : ''}${moved ? ' is-moved' : ''}" id="q-${e(quote.id)}" style="--c:${swatch(quote.color)}"><div class="row-main"><strong><a href="${orderLink(quote, user)}">${e(orderTitle(quote, user))}</a>${isRush(quote) ? ' <em class="tag-rush">Spoed</em>' : ''}</strong><small>${dot(quote.color)}${e(meta)} · <span class="mono">${e(quote.id)}</span></small>${checkLine(check)}</div><div class="row-when">${who}</div><div class="row-hours num">${e(hoursText(printHours(quote)))}</div><div class="row-action">${rowAction(quote, user, check, context)}</div></article>`;
 }
 
 function workPage({ context, user, moved, flash: flashText = '', balance = null }) {
@@ -130,19 +151,19 @@ function workPage({ context, user, moved, flash: flashText = '', balance = null 
   const groups = phases.map(([key, label, hint]) => {
     const rows = orders.filter((quote) => phaseOf(quote) === key);
     if (!rows.length) return '';
-    return `<section class="work-group group-${key}"><header><h2>${label}</h2><span class="lane-count num">${rows.length}</span><small>${hint}</small></header>${rows.map((quote) => productionRow(quote, user, settings, quote.id === moved, stockCheck(quote, user, context))).join('')}</section>`;
+    return `<section class="work-group group-${key}"><header><h2>${label}</h2><span class="lane-count num">${rows.length}</span><small>${hint}</small></header>${rows.map((quote) => productionRow(quote, user, settings, quote.id === moved, stockCheck(quote, user, context), context)).join('')}</section>`;
   }).join('');
   const fresh = orders.filter((quote) => phaseOf(quote) === 'new').length;
   const text = isProducer(user)
     ? (fresh ? `${plural(fresh, 'nieuwe order wacht', 'nieuwe orders wachten')} op een producent. Wie het eerst accepteert, krijgt hem.` : 'Er zijn nu geen nieuwe orders. Je krijgt ze hier te zien zodra er een betaald is.')
     : (orders.length ? `${plural(orders.length, 'order', 'orders')} in productie${fresh ? `, waarvan ${fresh} nog zonder producent` : ''}.` : 'Niks in productie. Zodra er een order betaald is, verschijnt hij hier.');
   const movedQuote = moved ? quotes.find((quote) => quote.id === moved) : null;
-  const flash = flashText ? notice(flashText, 'warn') : movedQuote ? (movedQuote.status === 'shipped' ? notice('Verzonden! De klant krijgt een mail met de track & trace.', 'party') : notice(`${orderTitle(movedQuote, user)} staat nu bij ${statusText(movedQuote).toLowerCase()}.`)) : '';
+  const flash = flashText ? notice(flashText, 'warn') : movedQuote ? (movedQuote.status === 'shipped' ? notice('Verzonden. De klant krijgt een mail met de track & trace.') : notice(`${orderTitle(movedQuote, user)} staat nu bij ${statusText(movedQuote).toLowerCase()}.`)) : '';
   const toShip = orders.filter((quote) => phaseOf(quote) === 'ship' && quote.myParcelShipmentId && isMine(user, quote));
   const allLabels = toShip.length > 1 ? `<a class="btn btn-dark" href="/admin/labels?ids=${encodeURIComponent(toShip.map((quote) => quote.id).join(','))}">${toShip.length} labels printen</a>` : '';
   const earned = isProducer(user) && balance ? `<a class="btn" href="/admin/work/vergoeding">Te ontvangen ${e(euro(balance.total + balance.waitingTotal))}</a>` : '';
-  const head = pageHead({ eyebrow: isProducer(user) ? 'Producent' : 'Werkplaats', title: 'Productie', text: e(text), actions: `${allLabels}${earned}` });
-  const body = orders.length ? `<div class="work-list">${groups}</div>` : `<section class="panel">${emptyState(isProducer(user) ? 'Even niks te doen' : 'Niks in productie', 'Tijd om de printbedden schoon te maken.')}</section>`;
+  const head = pageHead({ title: 'Productie', text: e(text), actions: `${allLabels}${earned}` });
+  const body = orders.length ? `<div class="work-list">${groups}</div>` : `<section class="panel">${emptyState('Geen orders in productie')}</section>`;
   return renderAdmin({ title: 'Productie', user, active: 'work', context, body: `<div data-work-live data-refresh="45">${flash}${head}${body}</div>` });
 }
 
@@ -218,7 +239,7 @@ function orderPage({ quote, context, user, flash = '', draft = '' }) {
   const check = stockCheck(quote, user, context);
   const checkNote = check && !check.unknown ? (check.ok ? `<p class="fil-check is-ok">✓ Je hebt ${e(check.label)} op voorraad (${e(grams(check.have))}${check.need ? `, nodig ${e(grams(check.need))}` : ''}).</p>` : `<div class="fil-warn"><strong>⚠ ${e(check.text)}</strong><small>Dit is alleen een waarschuwing op basis van je <a href="/admin/filament">filamentvoorraad</a>. Heb je het wel, of koop je het nog? Dan kun je toch printen.</small></div>`) : '';
   if (phase === 'new') next = `${checkNote}${acceptButton(action, check, true)}<p class="muted small">Na accepteren is de order van jou en zien andere producenten hem niet meer.</p>`;
-  else if (mine && phase === 'making') next = `<form method="post" action="${action}/status"><button class="btn btn-primary" type="submit" name="status" value="ready_to_ship">Print is klaar ✓</button></form>`;
+  else if (mine && phase === 'making') next = doneButton(quote, user, context, 'Print is klaar ✓');
   else if (mine && phase === 'ship' && waitsForLabel(quote)) next = `<div class="btn-row"><a class="btn btn-dark" href="/admin/labels?ids=${encodeURIComponent(quote.id)}">Verzendlabel maken</a></div><p class="muted small">Je maakt het label zelf; Pr3nt betaalt het. Daarna download je het hier en krijg je het ook als PDF per mail.</p>`;
   else if (mine && phase === 'ship') next = `<div class="btn-row">${quote.myParcelShipmentId ? `<a class="btn" href="/admin/quotes/${encodeURIComponent(quote.id)}/label">Label printen</a>` : ''}<form method="post" action="${action}/status"><button class="btn btn-dark" type="submit" name="status" value="shipped">Verzonden</button></form></div>${quote.myParcelShipmentId ? '<p class="muted small">Print het label, plak het op het pakket en breng het naar een ${e(carrierName(quote))}-punt. Bij Verzonden krijgt de klant de track & trace.</p>' : (chargedShipping(quote) && !isPickup(quote) ? '<p class="muted small">Track & trace is al ingevuld.</p>' : '<p class="muted small">Geen label nodig: deze klant haalt op of betaalde geen verzending. Overleg met Pr3nt hoe de print bij de klant komt.</p>')}`;
   const nextPanel = next ? `<section class="next" aria-label="Volgende stap"><span class="label">Volgende stap</span><div class="next-main"><div><h2>${e(statusText(quote))}</h2></div><div>${next}</div></div></section>` : '';
@@ -332,21 +353,36 @@ function filamentPage({ context, user, saved, charges = [], flash: flashText = '
     requests = `<section class="panel"><div class="panel-head"><h2>Aanvragen</h2><span class="muted small">${open.length} open</span></div><div class="panel-body">${open.length ? `<ul class="request-list">${open.map(requestRow).join('')}</ul>` : '<p class="empty">Geen open aanvragen.</p>'}${closed.length ? `<details class="reveal"><summary class="btn btn-quiet">Afgerond (${closed.length})</summary><ul class="request-list">${closed.slice(0, 20).map(requestRow).join('')}</ul></details>` : ''}</div></section>`;
   }
   const usage = [...filament.usage].filter((item) => admin || String(item.worker || '').toLowerCase() === me).slice(0, 12).map((item) => `<li class="request">${dot(item.color)}<span><strong>${e(item.color)} ${e(item.type)} · ${e(grams(item.grams))}</strong><small>${e(workerLabel(item.worker, settings))}${item.orderId ? ` · ${e(item.orderId)}` : ''} · ${e(ago(item.createdAt))}</small></span></li>`).join('');
-  const text = rows.length ? `${grams(available)} op voorraad${low.length ? `. Bijna op: ${low.slice(0, 3).map((row) => `${row.color} ${row.type}`.trim()).join(', ')}` : '. Alles goed gevuld'}.` : (producer ? 'Zet je spoelen hier op voorraad. Dan zie je bij nieuwe orders meteen of je ze kunt printen.' : 'Nog geen voorraad geregistreerd. Begin met een levering of een aanvraag.');
+  // Admin: per producent een overzicht van wat er op voorraad ligt, ook wie nog niks heeft ingevoerd.
+  const holders = admin ? [...new Set([...accounts.filter((account) => account.role === 'producer').map((account) => String(account.username).toLowerCase()), ...rows.map((row) => row.worker)])] : [];
+  const holderName = (username) => (username === 'admin' ? 'Pr3nt (eigen voorraad)' : workerLabel(username, settings));
+  const stockGroups = holders.map((username) => ({ username, name: holderName(username), rows: rows.filter((row) => row.worker === username) }))
+    .sort((a, b) => (b.rows.length > 0) - (a.rows.length > 0) || a.name.localeCompare(b.name, 'nl'))
+    .map((group) => {
+      const total = group.rows.reduce((sum, row) => sum + Math.max(0, row.availableGrams), 0);
+      const lines = group.rows.map((row) => {
+        const pct = row.deliveredGrams > 0 ? Math.max(0, Math.min(100, Math.round((row.availableGrams / row.deliveredGrams) * 100))) : 0;
+        const isLow = row.deliveredGrams > 0 && row.availableGrams < lowStockGrams;
+        return `<tr${isLow ? ' class="is-low"' : ''}><td><span class="stock-name">${dot(row.color)}<span>${e(row.color || 'Onbekend')} ${e(row.type)}${row.supplier ? ` <small>${e(row.supplier)}</small>` : ''}</span></span></td><td style="width:28%"><span class="stock-bar" style="--c:${swatch(row.color)};--fill:${pct}"><i></i></span></td><td class="num"><strong>${e(grams(Math.max(0, row.availableGrams)))}</strong></td></tr>`;
+      }).join('');
+      return `<section class="panel"><div class="panel-head"><h2>${e(group.name)}</h2><span class="muted small">${group.rows.length ? `${e(grams(total))} · ${plural(group.rows.length, 'spoel', 'spoelen')}` : 'niks ingevoerd'}</span></div><div class="panel-body">${lines ? `<table class="stock-table">${lines}</table>` : '<p class="muted small">Nog geen filament ingevoerd.</p>'}</div></section>`;
+    }).join('');
+  const producerCount = holders.filter((username) => username !== 'admin' && rows.some((row) => row.worker === username)).length;
+  const text = admin ? (rows.length ? `${grams(available)} op voorraad bij ${plural(producerCount, 'producent', 'producenten')}.` : '')
+    : rows.length ? `${grams(available)} op voorraad.` : (producer ? 'Zet je spoelen hier op voorraad, dan zie je bij nieuwe orders of je ze kunt printen.' : '');
   const actions = `<button class="btn btn-primary" type="button" data-open="dlg-use">Verbruik registreren</button>${producer ? '<button class="btn" type="button" data-open="dlg-delivery">Voorraad toevoegen</button><button class="btn" type="button" data-open="dlg-request">Bij Pr3nt bestellen</button>' : `<button class="btn" type="button" data-open="dlg-request">Aanvragen</button>${admin ? '<button class="btn" type="button" data-open="dlg-delivery">Levering</button><button class="btn btn-quiet" type="button" data-open="dlg-shop">Prijzen</button>' : ''}`}`;
-  const head = pageHead({ eyebrow: producer ? 'Producent' : 'Voorraad', title: producer ? 'Mijn filament' : 'Filament', text: e(text), actions });
-  const stock = rows.length ? `<section class="spools" aria-label="Voorraad">${spools}</section>` : `<section class="panel">${emptyState('Nog geen spoelen', producer ? 'Klik op Voorraad toevoegen voor de spoelen die je al hebt.' : 'Registreer een levering, dan verschijnt hij hier.')}</section>`;
+  const head = pageHead({ title: producer ? 'Mijn filament' : 'Filament', text: e(text), actions });
+  const stock = admin && stockGroups ? `<div class="stock-groups" aria-label="Voorraad per producent">${stockGroups}</div>` : rows.length ? `<section class="spools" aria-label="Voorraad">${spools}</section>` : `<section class="panel">${emptyState('Nog geen filament op voorraad')}</section>`;
   const history = usage ? `<section class="panel"><div class="panel-head"><h2>Laatst verbruikt</h2></div><div class="panel-body"><ul class="request-list">${usage}</ul></div></section>` : '';
   const flash = flashText ? notice(flashText) : saved ? notice('Opgeslagen. Voorraad is bijgewerkt.') : '';
   return renderAdmin({ title: 'Filament', user, active: producer ? 'p-filament' : 'filament', context, body: `${flash}${head}${stock}<div class="grid-2">${requests}${history}</div>${dialogs}` });
 }
 
-// ---------- Instellingen (printers, team, agenda) ----------
+// ---------- Instellingen (verzendkosten, team) ----------
 
 function settingsPage({ context, user, saved }) {
   const { settings } = context;
-  const printers = Array.from({ length: settings.printerCount }, (_, index) => `<label class="field printer-name"><span>Printer ${index + 1}</span><input name="printerName" value="${e(settings.printers[index]?.name || `Printer ${index + 1}`)}"></label>`).join('');
-  const userRow = (account, isNew = false) => {
+    const userRow = (account, isNew = false) => {
     const username = String(account.username || '').toLowerCase();
     const name = account.name || username;
     return `<div class="member${isNew ? ' is-new' : ''}">${isNew ? '' : `<span class="avatar" aria-hidden="true">${e(initials(name))}</span>`}<label class="field"><span>Naam</span><input name="userDisplayName" value="${e(isNew ? '' : name)}" placeholder="Bijv. Sanne"></label><label class="field"><span>Gebruikersnaam</span><input name="userName" value="${e(username)}" autocomplete="off" ${isNew ? 'placeholder="sanne"' : ''}></label><label class="field"><span>Rol</span><select name="userRole"><option value="worker" ${account.role === 'worker' || !account.role ? 'selected' : ''}>Medewerker</option><option value="producer" ${account.role === 'producer' ? 'selected' : ''}>Producent (extern)</option><option value="admin" ${account.role === 'admin' ? 'selected' : ''}>Admin</option></select></label><label class="field"><span>${isNew ? 'Wachtwoord' : 'Nieuw wachtwoord'}</span><input name="userPassword" type="password" autocomplete="new-password" placeholder="${isNew ? 'Verplicht' : 'Leeg laten = houden'}"><input type="hidden" name="userPasswordHash" value="${e(account.passwordHash || '')}"></label><label class="field member-company"><span>Bedrijfsnaam <small>(alleen voor producenten: berichten met deze naam worden tegengehouden)</small></span><input name="userCompany" value="${e(account.company || '')}" placeholder="Bijv. Printwerk Jansen"></label>${isNew || account.role === 'admin' ? '' : `<button class="btn btn-quiet" type="submit" formaction="/admin/meekijken" formnovalidate name="username" value="${e(username)}" title="Bekijk de app zoals ${e(name)} hem ziet">Meekijken</button>`}${isNew ? '' : `<button class="btn btn-quiet danger-link" type="submit" name="deleteUser" value="${e(username)}" data-confirm-click="${e(name)} verwijderen? Die kan daarna niet meer inloggen.">Verwijderen</button>`}</div>`;
@@ -356,8 +392,8 @@ function settingsPage({ context, user, saved }) {
   const incl = (excl) => (Math.round(money(excl) * (1 + vatRatePercent() / 100) * 100) / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2 });
   const packageRows = packageOptions(settings).map((size) => `<div class="pkg-row"><div class="pkg-name"><strong>${e(size.name)}</strong><small class="muted">${e(size.hint)}</small></div><label class="field"><span>Klant betaalt excl. btw</span><input name="packagePrice_${size.id}" inputmode="decimal" value="${e(size.price)}" required pattern="\\d{1,4}([.,]\\d{1,2})?"><small class="muted">€ ${incl(size.price)} incl. btw</small></label><label class="field"><span>Vervoerder</span><select name="packageCarrier_${size.id}">${myParcelCarriers.map((carrier) => `<option value="${carrier.id}" ${carrier.id === size.carrier ? 'selected' : ''}>${e(carrier.name)}</option>`).join('')}</select>${size.id === 'mailbox' ? '<small class="muted">Brievenbuspakje kan via MyParcel alleen met PostNL</small>' : ''}</label><label class="field"><span>MyParcel-type</span><select name="packageType_${size.id}">${myParcelTypes.map((type) => `<option value="${type.id}" ${type.id === size.packageType ? 'selected' : ''}>${e(type.name)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="packageLarge_${size.id}" ${size.largeFormat ? 'checked' : ''}><span>Groot formaat <small class="muted">(boven 100 × 50 × 50 cm)</small></span></label><label class="check"><input type="radio" name="defaultPackage" value="${size.id}" ${fallback === size.id ? 'checked' : ''}><span>Standaard</span></label></div>`).join('');
   const shippingPanel = `<section class="panel" id="verzendkosten"><div class="panel-head"><h2>Verzendkosten</h2><span class="muted small">per pakketmaat</span></div><div class="panel-body"><p class="muted small">Kies je bij een offerte een maat, dan komt deze prijs als verzendregel in de offerte en gaat het juiste pakkettype naar MyParcel. De standaardmaat geldt voor offertes en webshoporders zonder gekozen maat.</p><div class="pkg-rows">${packageRows}</div></div></section>`;
-  const head = pageHead({ eyebrow: 'Beheer', title: 'Instellingen', text: 'Printers, verzendkosten, je team en producenten. Alles op één plek, met één keer opslaan.' });
-  const body = `<form method="post" action="/admin/work/options" class="settings" data-dirty-form id="settings-form"><section class="panel" id="printers"><div class="panel-head"><h2>Printers</h2><label class="count-field"><span class="muted small">Aantal</span><input type="number" name="printerCount" min="1" max="20" value="${e(settings.printerCount)}" data-printer-count></label></div><div class="panel-body"><p class="muted small">Namen zie je terug in de planning, de zijbalk en de agenda.</p><div class="printer-names" data-printer-names>${printers}</div></div></section>${shippingPanel}<section class="panel" id="team"><div class="panel-head"><h2>Team</h2><span class="muted small">${plural(settings.users.length, 'account', 'accounts')} naast de hoofdbeheerder</span></div><div class="panel-body"><div class="team">${team || '<p class="empty">Nog geen extra accounts. Voeg hieronder een collega toe.</p>'}</div><details class="reveal"><summary class="btn">+ Teamlid toevoegen</summary>${userRow({ role: 'worker' }, true)}</details><p class="muted small">Medewerkers zien productie en filament. Producenten (extern) zien alleen nieuwe orders en hun eigen orders. Admins zien alles.</p></div></section><div class="savebar" data-savebar><span class="savebar-text" data-save-text>Alles is opgeslagen</span><button class="btn btn-primary" type="submit">Opslaan</button></div></form>`;
+  const head = pageHead({ title: 'Instellingen', text: 'Verzendkosten, team en producenten.' });
+  const body = `<form method="post" action="/admin/work/options" class="settings" data-dirty-form id="settings-form"><input type="hidden" name="printerCount" value="${e(settings.printerCount)}">${settings.printers.map((printer) => `<input type="hidden" name="printerName" value="${e(printer.name)}">`).join('')}${shippingPanel}<section class="panel" id="team"><div class="panel-head"><h2>Team</h2><span class="muted small">${plural(settings.users.length, 'account', 'accounts')} naast de hoofdbeheerder</span></div><div class="panel-body"><div class="team">${team || '<p class="empty">Nog geen extra accounts. Voeg hieronder een collega toe.</p>'}</div><details class="reveal"><summary class="btn">+ Teamlid toevoegen</summary>${userRow({ role: 'worker' }, true)}</details><p class="muted small">Medewerkers zien productie en filament. Producenten (extern) zien alleen nieuwe orders en hun eigen orders. Admins zien alles.</p></div></section><div class="savebar" data-savebar><span class="savebar-text" data-save-text>Alles is opgeslagen</span><button class="btn btn-primary" type="submit">Opslaan</button></div></form>`;
   return renderAdmin({ title: 'Instellingen', user, active: 'options', context, body: (saved ? notice('Instellingen opgeslagen.') : '') + head + body });
 }
 
@@ -412,9 +448,9 @@ function statsPage({ context, user }) {
   const production = productionOrders(quotes);
   const plannedHours = production.filter((quote) => quote.scheduledStartAt).reduce((sum, quote) => sum + printHours(quote), 0);
   const payout = quotes.filter((quote) => isEarned(quote) && String(quote.shippedAt || '').slice(0, 7) === month).reduce((sum, quote) => sum + feeLine(quote).total, 0);
-  const workshop = `<dl class="spec"><dt>In de werkplaats</dt><dd>${plural(production.length, 'order', 'orders')}</dd><dt>Ingeplande printuren</dt><dd>${e(hoursText(plannedHours))} over ${plural(settings.printers.length, 'printer', 'printers')}</dd><dt>Productievergoeding</dt><dd>${e(euro(payout))} verdiend deze maand · <a href="/admin/uitbetalen">uitbetalen</a></dd><dt>Verzendlabels klaar</dt><dd>${all.filter((quote) => quote.myParcelShipmentId).length}</dd><dt>Spoedorders actief</dt><dd>${all.filter((quote) => isRush(quote) && !['shipped', 'delivered'].includes(quote.status)).length}</dd></dl>`;
-  const head = pageHead({ eyebrow: 'Beheer', title: 'Cijfers', text: thisMonth.length ? `Deze maand ${plural(thisMonth.length, 'betaalde order', 'betaalde orders')}. ${delta !== null && delta > 0 ? 'Het gaat de goede kant op.' : 'Elke order telt.'}` : 'Nog geen betaalde orders deze maand. Die eerste komt eraan.' });
-  const body = `<section class="kpis">${kpis}</section><div class="grid-2"><section class="panel"><div class="panel-head"><h2>Per week</h2><span class="muted small">laatste 8 weken</span></div><div class="panel-body">${chart}</div></section><section class="panel"><div class="panel-head"><h2>Werkplaats</h2></div><div class="panel-body">${workshop}</div></section></div><div class="grid-2 even"><section class="panel"><div class="panel-head"><h2>Populairste kleuren</h2></div><div class="panel-body">${tallyList(tally('color'), true)}</div></section><section class="panel"><div class="panel-head"><h2>Materialen</h2></div><div class="panel-body">${tallyList(tally('material'), false)}</div></section></div>`;
+  const workshop = `<dl class="spec"><dt>In productie</dt><dd>${plural(production.length, 'order', 'orders')}</dd><dt>Ingeplande printuren</dt><dd>${e(hoursText(plannedHours))}</dd><dt>Productievergoeding</dt><dd>${e(euro(payout))} verdiend deze maand · <a href="/admin/uitbetalen">uitbetalen</a></dd><dt>Verzendlabels klaar</dt><dd>${all.filter((quote) => quote.myParcelShipmentId).length}</dd><dt>Spoedorders actief</dt><dd>${all.filter((quote) => isRush(quote) && !['shipped', 'delivered'].includes(quote.status)).length}</dd></dl>`;
+  const head = pageHead({ title: 'Cijfers', text: thisMonth.length ? `Deze maand ${plural(thisMonth.length, 'betaalde order', 'betaalde orders')}.` : 'Nog geen betaalde orders deze maand.' });
+  const body = `<section class="kpis">${kpis}</section><div class="grid-2"><section class="panel"><div class="panel-head"><h2>Per week</h2><span class="muted small">laatste 8 weken</span></div><div class="panel-body">${chart}</div></section><section class="panel"><div class="panel-head"><h2>Productie</h2></div><div class="panel-body">${workshop}</div></section></div><div class="grid-2 even"><section class="panel"><div class="panel-head"><h2>Populairste kleuren</h2></div><div class="panel-body">${tallyList(tally('color'), true)}</div></section><section class="panel"><div class="panel-head"><h2>Materialen</h2></div><div class="panel-body">${tallyList(tally('material'), false)}</div></section></div>`;
   return renderAdmin({ title: 'Cijfers', user, active: 'stats', context, body: head + body });
 }
 
@@ -538,6 +574,11 @@ export function registerWorkViewRoutes(app) {
     const together = next === 'shipped' && quote.myParcelShipmentId
       ? quotes.filter((item) => item.id === quote.id || (item.myParcelShipmentId === quote.myParcelShipmentId && !item.archivedAt && item.status === 'ready_to_ship' && isMine(user, item)))
       : [quote];
+    // Gevraagd bij 'Print is klaar': filament van de voorraad van de producent afhalen.
+    if (next === 'ready_to_ship' && req.body?.deduct === '1') {
+      const printer = String(quote.producer || user.username || '').toLowerCase();
+      await deductForOrder(quote, printer, req.body.deductGrams || orderGrams(quote), user.imp?.username || user.username).catch((error) => console.warn('[filament] niet afgeschreven:', error.message));
+    }
     together.forEach((item) => {
       item.status = next;
       item.updatedAt = now;
@@ -582,7 +623,10 @@ export function registerWorkViewRoutes(app) {
   // Filament: eigen team én producenten. Een producent ziet alleen zijn eigen spoelen, verbruik en bestellingen.
   app.get('/admin/filament', teamOnly, async (req, res) => {
     const user = req.internalUser;
-    const context = await adminContext(user);
+    // Je ziet de spoelen die bijna op zijn hier staan; daarna telt de melding in het menu niet meer mee.
+    const before = await adminContext(user);
+    await markSeen(user.username, stockRows(before.filament, before.quotes, before.settings, user).filter((row) => row.deliveredGrams > 0 && row.availableGrams < lowStockGrams)).catch(() => {});
+    const context = await adminContext(user, { quotes: before.quotes, settings: before.settings, filament: before.filament });
     const payouts = isProducer(user) ? await readPayouts() : { charges: [], payouts: [] };
     const charges = payouts.charges || [];
     const account = isProducer(user) ? (context.settings.users || []).find((item) => sameUser(item.username, user.username)) || null : null;

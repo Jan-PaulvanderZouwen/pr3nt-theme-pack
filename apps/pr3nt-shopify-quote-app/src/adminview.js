@@ -1,8 +1,9 @@
 // Beheer: inloggen, orderoverzicht, archief en orderdetail in de pr3nt-huisstijl.
 // De opslaan-routes (POST) blijven in admin.js, mollie.js, statusmails.js en myparcel.js; deze module toont alleen.
+import { randomUUID } from 'node:crypto';
 import { e, logo, renderDocument, assetVersion } from './ui/layout.js';
 import {
-  staffOnly, adminOnly, renderAdmin, pageHead, notice, emptyState, dot, euro, ago, greeting, displayName, initials, plural, clockText, timeOnly, swatch, hoursText,
+  staffOnly, adminOnly, renderAdmin, pageHead, notice, emptyState, dot, euro, ago, displayName, initials, plural, clockText, timeOnly, swatch, hoursText,
 } from './ui/adminshell.js';
 import {
   steps, stepIndex, statusPill, statusText, groups, groupsOf, isRush, isPaid, isAccepted, isWaiting, isSystemMessage, conversation, waitsForReply, lastActivity,
@@ -24,13 +25,6 @@ import { readReminderState, reminderEntry, reminderStatus } from './quotereminde
 
 // ---------- Inloggen ----------
 
-const loginTips = [
-  'Tip: druk op / in het orderoverzicht om meteen te zoeken.',
-  'Tip: Ctrl + S slaat een order op, waar je ook staat.',
-  'Tip: vul een track & trace in en de klant krijgt vanzelf een mail.',
-  'Tip: de eerstvolgende vrije printer staat al klaar bij inplannen.',
-];
-
 function safeNext(value = '', user = null) {
   const next = String(value || '');
   if (!next.startsWith('/admin') || next.startsWith('//') || next.startsWith('/admin/login')) return '';
@@ -44,9 +38,8 @@ function homeFor(user) {
 }
 
 function loginPage({ error = '', next = '', username = '' } = {}) {
-  const tip = loginTips[Math.floor(Date.now() / 3600000) % loginTips.length];
   const stack = Array.from({ length: 7 }, (_, index) => `<span style="--i:${index}"></span>`).join('');
-  const body = `<div class="login"><section class="login-art" aria-hidden="true">${logo()}<div class="login-print"><div class="login-stack">${stack}</div><div class="login-head"><i></i></div><div class="login-bed"></div></div><p class="login-quote">Elke print begint met één laag.</p></section><section class="login-form"><div class="login-card"><div class="login-mobile-logo">${logo()}</div><span class="label">Werkplaats en beheer</span><h1>Welkom terug</h1><p class="muted">Log in om orders, productie en planning te openen.</p>${error ? `<div class="callout warn" role="alert">${e(error)}</div>` : ''}<form class="form" method="post" action="/admin/login"><input type="hidden" name="next" value="${e(next)}"><label class="field"><span>Gebruikersnaam</span><input name="username" autocomplete="username" value="${e(username)}" required ${username ? '' : 'autofocus'}></label><label class="field"><span>Wachtwoord</span><input name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''}></label><button class="btn btn-dark btn-block" type="submit">Inloggen</button></form><p class="muted small">${e(tip)}</p></div></section></div>`;
+  const body = `<div class="login"><section class="login-art" aria-hidden="true">${logo()}<div class="login-print"><div class="login-stack">${stack}</div><div class="login-head"><i></i></div><div class="login-bed"></div></div></section><section class="login-form"><div class="login-card"><div class="login-mobile-logo">${logo()}</div><h1>Inloggen</h1>${error ? `<div class="callout warn" role="alert">${e(error)}</div>` : ''}<form class="form" method="post" action="/admin/login"><input type="hidden" name="next" value="${e(next)}"><label class="field"><span>Gebruikersnaam</span><input name="username" autocomplete="username" value="${e(username)}" required ${username ? '' : 'autofocus'}></label><label class="field"><span>Wachtwoord</span><input name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''}></label><button class="btn btn-dark btn-block" type="submit">Inloggen</button></form></div></section></div>`;
   return renderDocument({ title: 'Inloggen', bodyClass: 'is-login', body, scripts: `<script src="/assets/portal.js?v=${assetVersion}" defer></script>` });
 }
 
@@ -90,29 +83,6 @@ function todoCards(active) {
   }).join('')}</section>`;
 }
 
-function summaryLine(active) {
-  const parts = [];
-  const fresh = active.filter(needsQuote).length;
-  const replies = active.filter(waitsForReply).length;
-  const plan = active.filter(needsPlanning).length;
-  const ship = active.filter((quote) => quote.status === 'ready_to_ship').length;
-  if (fresh) parts.push(`${plural(fresh, 'offerte', 'offertes')} te maken`);
-  if (replies) parts.push(`${replies === 1 ? '1 klant wacht' : `${replies} klanten wachten`} op antwoord`);
-  if (plan) parts.push(`${plural(plan, 'order', 'orders')} in te plannen`);
-  if (ship) parts.push(`${plural(ship, 'pakket', 'pakketten')} te versturen`);
-  if (!parts.length) return 'Er wacht niks op je. De printers mogen het werk doen.';
-  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} en ${parts[parts.length - 1]}` : parts[0];
-  return `Op je lijstje: ${list}.`;
-}
-
-function monthLine(quotes) {
-  const month = new Date().toISOString().slice(0, 7);
-  const paid = quotes.filter((quote) => String(quote.paidAt || '').slice(0, 7) === month);
-  if (!paid.length) return '';
-  const total = paid.reduce((sum, quote) => sum + quoteTotalInclVat(quote), 0);
-  return ` Deze maand ${euro(total)} binnen uit ${plural(paid.length, 'betaalde order', 'betaalde orders')}.`;
-}
-
 function ordersPage({ quotes, user, context, tab, flash }) {
   const active = quotes.filter((quote) => !quote.archivedAt);
   const archived = quotes.length - active.length;
@@ -123,30 +93,26 @@ function ordersPage({ quotes, user, context, tab, flash }) {
   const count = (key) => active.filter((quote) => groupsOf(quote).includes(key)).length;
   const tabBar = `<div class="tabs" role="tablist" aria-label="Filter orders">${tabs.map(([key, label]) => `<a role="tab" href="/admin?tab=${key}" data-tab="${key}" aria-selected="${key === current}">${label}<span class="num">${count(key)}</span></a>`).join('')}</div>`;
   const rows = sortOrders(active).map((quote) => orderRow(quote, current)).join('');
-  const name = displayName(user);
-  const head = pageHead({
-    eyebrow: new Date().toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam', weekday: 'long', day: 'numeric', month: 'long' }),
-    title: `${greeting()}${name ? `, ${e(name)}` : ''}`,
-    text: e(summaryLine(active) + monthLine(quotes)),
-    actions: `<label class="search"><span class="sr-only">Zoeken</span><input type="search" placeholder="Zoek op naam, mail of ordernummer" data-search-input autocomplete="off"><kbd class="kbd-hint">/</kbd></label><a class="btn btn-dark" href="/admin/orders/nieuw">+ Nieuwe order</a>`,
-  });
+  const head = pageHead({ title: 'Orders', actions: '<a class="btn btn-dark" href="/admin/orders/nieuw">+ Nieuwe order</a>' });
+  const search = '<label class="search"><span class="sr-only">Zoeken</span><input type="search" placeholder="Zoek op naam, mail of ordernummer" data-search-input autocomplete="off"><kbd class="kbd-hint">/</kbd></label>';
   const list = active.length
-    ? `<section class="panel orders" aria-label="Orders">${tabBar}<div class="order-list" data-order-list><div class="order-row order-head" aria-hidden="true"><span>Klant</span><span>Print</span><span>Status</span><span>Bedrag</span><span>Laatste actie</span><span></span></div>${rows}<p class="empty order-empty" data-order-empty hidden>Niks gevonden. Probeer een andere naam of een ordernummer.</p></div></section>`
-    : `<section class="panel">${emptyState('Nog geen aanvragen', 'Zodra er een aanvraag via pr3nt.nl binnenkomt, staat hij hier.')}</section>`;
+    ? `<section class="panel orders" aria-label="Orders"><div class="orders-bar">${tabBar}${search}</div><div class="order-list" data-order-list><div class="order-row order-head" aria-hidden="true"><span>Klant</span><span>Print</span><span>Status</span><span>Bedrag</span><span>Laatste actie</span><span></span></div>${rows}<p class="empty order-empty" data-order-empty hidden>Geen orders gevonden.</p></div></section>`
+    : `<section class="panel">${emptyState('Nog geen aanvragen')}</section>`;
   const footer = `<p class="muted small page-foot"><a href="/admin/archive">Archief</a>${archived ? ` · ${plural(archived, 'aanvraag', 'aanvragen')}, ${archiveRetentionDays} dagen bewaard` : ''}</p>`;
   return renderAdmin({ title: 'Orders', user, active: 'orders', context, body: `${notice(flash)}${head}${todoCards(active)}${list}${footer}` });
 }
 
-function archivePage({ quotes, user, context }) {
+function archivePage({ quotes, user, context, flash = '' }) {
   const archived = quotes.filter((quote) => quote.archivedAt).sort((a, b) => String(b.archivedAt).localeCompare(String(a.archivedAt)));
   const rows = archived.map((quote) => {
     const until = new Date(quote.deleteAfter || archiveDeleteDate(quote.archivedAt));
     const days = Math.max(0, Math.ceil((until.getTime() - Date.now()) / 86400000));
-    return `<li class="archive-row"><span class="avatar sm" aria-hidden="true">${e(initials(quote.name))}</span><span><strong>${e(quote.name || 'Gearchiveerde aanvraag')}</strong><small class="mono">${e(quote.id)}</small></span><span class="muted small">${quote.closedReason ? 'Offerte verlopen, gesloten' : 'Gearchiveerd'} ${e(ago(quote.archivedAt))}</span><span class="pill ${days < 7 ? 'wait' : ''}">Nog ${plural(days, 'dag', 'dagen')}</span></li>`;
+    const id = encodeURIComponent(quote.id);
+    return `<li class="archive-row"><span class="avatar sm" aria-hidden="true">${e(initials(quote.name))}</span><span><a href="/admin/quotes/${id}"><strong>${e(quote.name || 'Gearchiveerde aanvraag')}</strong></a><small class="mono">${e(quote.id)}</small></span><span class="muted small">${quote.closedReason ? 'Offerte verlopen' : 'Gearchiveerd'} ${e(ago(quote.archivedAt))} · nog ${plural(days, 'dag', 'dagen')}</span><span class="btn-row"><a class="btn btn-sm" href="/admin/quotes/${id}">Bekijken</a><form method="post" action="/admin/quotes/${id}/terugzetten"><button class="btn btn-sm btn-dark" type="submit">Terugzetten</button></form></span></li>`;
   }).join('');
-  const head = pageHead({ eyebrow: '<a class="back" href="/admin">← Orders</a>', title: 'Archief', text: `Gearchiveerde aanvragen verdwijnen na ${archiveRetentionDays} dagen vanzelf, inclusief bestanden.` });
-  const body = archived.length ? `<section class="panel"><ul class="archive-list">${rows}</ul></section>` : `<section class="panel">${emptyState('Het archief is leeg', 'Niks weggegooid. Netjes.')}</section>`;
-  return renderAdmin({ title: 'Archief', user, active: 'orders', context, body: head + body });
+  const head = pageHead({ eyebrow: '<a class="back" href="/admin">← Orders</a>', title: 'Archief', text: `Na ${archiveRetentionDays} dagen worden gearchiveerde aanvragen en hun bestanden verwijderd.` });
+  const body = archived.length ? `<section class="panel"><ul class="archive-list">${rows}</ul></section>` : `<section class="panel">${emptyState('Het archief is leeg')}</section>`;
+  return renderAdmin({ title: 'Archief', user, active: 'orders', context, body: notice(flash) + head + body });
 }
 
 // ---------- Orderdetail ----------
@@ -187,7 +153,7 @@ function quoteEditor(quote, settings = {}) {
 
 function messageList(quote, settings = {}) {
   const messages = conversation(quote);
-  if (!messages.length) return `<p class="empty">Nog geen berichten. Stuur ${e(firstName(quote))} gerust een berichtje.</p>`;
+  if (!messages.length) return `<p class="empty">Nog geen berichten.</p>`;
   return messages.map((message) => {
     if (isSystemMessage(message)) return `<div class="msg-sys"><span>${e(message.text)}</span><small>${e(clockOrDate(message.createdAt))}</small></div>`;
     const mine = message.from !== 'klant';
@@ -208,7 +174,7 @@ function clockOrDate(value) {
 }
 
 function messagesPanel(quote, settings = {}) {
-  const waiting = waitsForReply(quote) ? '<span class="pill wait">Wacht op antwoord</span>' : '';
+  const waiting = waitsForReply(quote, { ignoreRead: true }) ? '<span class="pill wait">Wacht op antwoord</span>' : '';
   return `<section class="panel" id="gesprek" aria-labelledby="msg-title"><div class="panel-head"><h2 id="msg-title">Gesprek met ${e(firstName(quote))}</h2>${waiting}</div><div class="panel-body"><div class="thread" data-thread>${messageList(quote, settings)}</div><label class="field"><span>Bericht aan ${e(firstName(quote))} <small>(verschijnt in het klantportaal)</small></span><textarea name="newMessage" form="quote-form" placeholder="Typ je bericht" data-autosize></textarea></label><div class="btn-row"><button class="btn btn-dark" type="submit" form="quote-form">Versturen</button><span class="muted small kbd-hint">of Ctrl + Enter</span></div></div></section>`;
 }
 
@@ -342,12 +308,13 @@ function statusBar(quote) {
 }
 
 function savedNotice(quote, saved) {
+  if (saved === 'restored') return notice('Teruggezet uit het archief.');
   if (!saved) return '';
   const recent = (value) => value && Date.now() - new Date(value).getTime() < 90 * 1000;
   if (recent(quote.myParcelCreatedAt)) return notice('Verzendlabel aangemaakt bij MyParcel.');
   if (quote.myParcelStatus === 'error' && recent(quote.myParcelTriedAt)) return notice('MyParcel kon geen label maken. De foutmelding staat bij Verzending.', 'warn');
   if (recent(quote.quoteSentAt)) return notice(`Opgeslagen. De offerte is gemaild naar ${quote.email}.`);
-  if (quote.status === 'shipped' && recent(quote.updatedAt)) return notice(`Verzonden! ${firstName(quote)} krijgt een mail met de track & trace.`, 'party');
+  if (quote.status === 'shipped' && recent(quote.updatedAt)) return notice(`Verzonden. ${firstName(quote)} krijgt een mail met de track & trace.`);
   return notice('Opgeslagen.');
 }
 
@@ -368,6 +335,27 @@ function detailPage({ quote, quotes, settings, user, context, saved, reminder })
   const side = `<div class="stack">${customerPanel(quote, quotes)}${requestPanel(quote)}${paymentPanel(quote)}${shippingPanel(quote)}${productionPanel(quote, settings)}${morePanel(quote)}</div>`;
   const body = `${savedNotice(quote, saved)}${head}<div class="detail-status">${statusBar(quote)}${nextStep(quote, settings, reminder)}</div><div class="detail-layout">${main}${side}</div>${savebar}`;
   return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body, scripts: viewerScript(quote, { first: fileVersions(quote).current[0]?.index }) });
+}
+
+// Gearchiveerde order: alleen inzien. Bewerken kan weer na 'Terugzetten'.
+function archivedDetailPage({ quote, user, context }) {
+  const id = encodeURIComponent(quote.id);
+  const until = new Date(quote.deleteAfter || archiveDeleteDate(quote.archivedAt));
+  const head = pageHead({
+    eyebrow: '<a class="back" href="/admin/archive">← Archief</a>',
+    title: e(quote.name || 'Order'),
+    text: `<span class="mono">${e(quote.id)}</span> · ${quote.closedReason ? 'offerte verlopen' : 'gearchiveerd'} ${e(ago(quote.archivedAt))}`,
+    actions: `<form method="post" action="/admin/quotes/${id}/terugzetten"><button class="btn btn-dark" type="submit">Terugzetten</button></form>`,
+  });
+  const lines = quoteLines(quote);
+  const total = quoteTotalInclVat(quote);
+  const quoteBlock = lines.length ? `<section class="panel"><div class="panel-head"><h2>Offerte</h2><span class="num">${euro(total)} incl. btw</span></div><div class="panel-body"><dl class="spec">${lines.map((line) => `<dt>${e(line.label || '-')}</dt><dd>${e(line.qty || '1')} × ${e(String(line.unit || '0'))}</dd>`).join('')}</dl></div></section>` : '';
+  const files = quoteFiles(quote).map((file) => `<li>${e(fileName(file))}</li>`).join('');
+  const filesBlock = files ? `<section class="panel"><div class="panel-head"><h2>Bestanden</h2></div><div class="panel-body"><ul class="mini-list">${files}</ul></div></section>` : '';
+  const chat = conversation(quote).length ? `<section class="panel"><div class="panel-head"><h2>Gesprek</h2></div><div class="panel-body"><div class="thread">${messageList(quote, context.settings)}</div></div></section>` : '';
+  const callout = `<p class="callout">Deze order staat in het archief en wordt op ${e(until.toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'long' }))} verwijderd. Zet hem terug om hem weer te bewerken.</p>`;
+  const body = `${head}${callout}<div class="detail-layout"><div class="stack">${quoteBlock}${chat}</div><div class="stack">${requestPanel(quote).replace(/<details[\s\S]*<\/details>/, '')}${filesBlock}</div></div>`;
+  return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body });
 }
 
 function notFoundPage(user, context) {
@@ -424,14 +412,33 @@ export function registerAdminViewRoutes(app) {
 
   app.get('/admin/quotes/:id', admin, async (req, res) => {
     const quotes = await readQuotes();
-    const quote = quotes.find((item) => item.id === req.params.id && !item.archivedAt);
+    const quote = quotes.find((item) => item.id === req.params.id);
     const context = await adminContext(req.internalUser, { quotes });
     if (!quote) return res.status(404).send(notFoundPage(req.internalUser, context));
+    if (quote.archivedAt) return res.send(archivedDetailPage({ quote, user: req.internalUser, context }));
     ensurePortalToken(quote);
     applyAutomaticStatus(quote);
+    // Order geopend: een bericht van de klant telt als gelezen en verdwijnt uit 'Nieuw bericht'.
+    if (waitsForReply(quote)) quote.messagesReadAt = new Date().toISOString();
     await writeQuotes(quotes);
     const reminder = reminderEntry(await readReminderState(), quote);
-    res.send(detailPage({ quote, quotes, settings: context.settings, user: req.internalUser, context, saved: req.query.saved === '1', reminder }));
+    res.send(detailPage({ quote, quotes, settings: context.settings, user: req.internalUser, context, saved: req.query.restored === '1' ? 'restored' : req.query.saved === '1', reminder }));
+  });
+
+  // Uit het archief terughalen: de order komt terug met de status van vóór het archiveren.
+  app.post('/admin/quotes/:id/terugzetten', admin, async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = quotes.find((item) => item.id === req.params.id && item.archivedAt);
+    if (!quote) return res.redirect('/admin/archive');
+    const now = new Date().toISOString();
+    quote.status = quote.previousStatus && quote.previousStatus !== 'archived' ? quote.previousStatus : 'received';
+    if (String(quote.portalToken || '').startsWith('archived-')) quote.portalToken = quote.previousPortalToken || randomUUID();
+    for (const key of ['archivedAt', 'deleteAfter', 'previousStatus', 'previousPortalToken', 'closedReason']) delete quote[key];
+    quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
+    quote.messages.push({ from: 'pr3nt', text: 'Teruggezet uit het archief.', createdAt: now });
+    quote.updatedAt = now;
+    await writeQuotes(quotes);
+    res.redirect(`/admin/quotes/${encodeURIComponent(quote.id)}?restored=1`);
   });
 }
 

@@ -485,24 +485,6 @@
     update();
   });
 
-  // ---------- Instellingen: aantal printers ----------
-  var countInput = document.querySelector('[data-printer-count]');
-  var names = document.querySelector('[data-printer-names]');
-  if (countInput && names) {
-    countInput.addEventListener('input', function () {
-      var count = Math.max(1, Math.min(20, Number(countInput.value) || 1));
-      var fields = names.querySelectorAll('.printer-name');
-      for (var i = fields.length; i < count; i += 1) {
-        var label = document.createElement('label');
-        label.className = 'field printer-name';
-        label.innerHTML = '<span>Printer ' + (i + 1) + '</span><input name="printerName">';
-        label.querySelector('input').value = 'Printer ' + (i + 1);
-        names.appendChild(label);
-      }
-      for (var j = fields.length - 1; j >= count; j -= 1) fields[j].remove();
-    });
-  }
-
   // ---------- Website: lange groepen (stappen, FAQ) inklappen ----------
   document.querySelectorAll('.cms .field-grid > .group').forEach(function (group) {
     var legend = group.querySelector(':scope > legend');
