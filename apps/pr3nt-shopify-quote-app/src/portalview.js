@@ -361,17 +361,96 @@ function showSize(size, fits) {
   if (!size) return;
   box.classList.toggle('is-warn', !fits);
   box.innerHTML = '';
-  const dims = document.createElement('strong'); dims.textContent = fmt(size.x) + ' × ' + fmt(size.z) + ' × ' + fmt(size.y) + ' mm';
-  const note = document.createElement('span');
-  note.textContent = fits ? 'breedte × diepte × hoogte, op schaal op een printplaat van ' + bed.size + ' × ' + bed.size + ' mm' : 'Past niet in één keer op een printplaat van ' + bed.size + ' × ' + bed.size + ' × ' + bed.height + ' mm';
-  box.append(dims, note);
+  [['Breedte', size.x], ['Diepte', size.z], ['Hoogte', size.y]].forEach(([label, value]) => {
+    const item = document.createElement('span'); item.className = 'viewer-dim';
+    const name = document.createElement('small'); name.textContent = label;
+    const amount = document.createElement('strong'); amount.textContent = fmt(value) + ' mm';
+    item.append(name, amount); box.appendChild(item);
+  });
+  if (!fits) { const note = document.createElement('span'); note.className = 'viewer-fit'; note.textContent = 'Groter dan de printplaat (' + bed.size + ' × ' + bed.size + ' × ' + bed.height + ' mm)'; box.appendChild(note); }
 }
 function loading() {
   mount.innerHTML = '<div class="viewer-msg"><span class="nozzle" aria-hidden="true"><i></i></span><p>Model wordt geladen</p></div>';
 }
 function reset() {
   if (!view) return;
-  cancelAnimationFrame(view.frame); view.observer.disconnect(); view.renderer.dispose(); view = null;
+  cancelAnimationFrame(view.frame); view.observer.disconnect(); view.renderer.dispose(); if (view.cube) view.cube.renderer.dispose(); view = null;
+}
+// Oriëntatieblokje rechtsboven: draait mee met het model. Slepen draait de weergave, klikken op een vlak springt naar dat aanzicht, scrollen zoomt.
+function faceTexture(text) {
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 128;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#f7f5f0'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#c9c4ba'; g.lineWidth = 6; g.strokeRect(3, 3, 122, 122);
+  g.fillStyle = '#101820'; g.font = '600 25px system-ui, -apple-system, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 64, 66);
+  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+  return texture;
+}
+function makeCube() {
+  const size = 92;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.setSize(size, size);
+  renderer.domElement.className = 'viewer-cube';
+  renderer.domElement.setAttribute('aria-label', 'Oriëntatie: slepen om te draaien, klik op een vlak voor dat aanzicht');
+  const scene = new THREE.Scene();
+  const names = ['Rechts', 'Links', 'Boven', 'Onder', 'Voor', 'Achter'];
+  const normals = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const geometry = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+  const mesh = new THREE.Mesh(geometry, names.map((name) => new THREE.MeshBasicMaterial({ map: faceTexture(name) })));
+  scene.add(mesh);
+  scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({ color: 0x101820 })));
+  const camera = new THREE.OrthographicCamera(-1.45, 1.45, 1.45, -1.45, 0.1, 20);
+  return { renderer, scene, camera, mesh, normals };
+}
+function orbitTo(theta, phi, radius) {
+  const offset = new THREE.Vector3().setFromSpherical(new THREE.Spherical(radius, phi, theta));
+  view.camera.position.copy(view.controls.target).add(offset); view.camera.lookAt(view.controls.target);
+}
+function currentSpherical() { return new THREE.Spherical().setFromVector3(view.camera.position.clone().sub(view.controls.target)); }
+function clampPhi(phi) { return Math.min(Math.max(phi, 0.001), view.controls.maxPolarAngle); }
+function wireCube(cube) {
+  const el = cube.renderer.domElement;
+  let drag = null;
+  el.addEventListener('pointerdown', (event) => { event.preventDefault(); event.stopPropagation(); drag = { x: event.clientX, y: event.clientY, moved: false }; el.setPointerCapture(event.pointerId); setSpin(false); view.snap = null; });
+  el.addEventListener('pointermove', (event) => {
+    if (!drag || !view) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    drag.moved = true; drag.x = event.clientX; drag.y = event.clientY;
+    const sph = currentSpherical();
+    orbitTo(sph.theta - dx * 0.012, clampPhi(sph.phi - dy * 0.012), sph.radius);
+  });
+  el.addEventListener('pointerup', (event) => {
+    const clicked = drag && !drag.moved; drag = null;
+    if (!clicked || !view) return;
+    const rect = el.getBoundingClientRect();
+    const pointer = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster(); ray.setFromCamera(pointer, cube.camera);
+    const hit = ray.intersectObject(cube.mesh)[0];
+    if (!hit) return;
+    const normal = cube.normals[hit.face.materialIndex];
+    const from = currentSpherical();
+    const to = new THREE.Spherical().setFromVector3(new THREE.Vector3(normal[0], normal[1], normal[2] + (normal[1] ? 0.0001 : 0)));
+    let dTheta = to.theta - from.theta; while (dTheta > Math.PI) dTheta -= Math.PI * 2; while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+    view.snap = { start: performance.now(), theta: from.theta, dTheta: normal[1] ? 0 : dTheta, phi: from.phi, toPhi: clampPhi(to.phi), radius: from.radius };
+  });
+  el.addEventListener('wheel', (event) => {
+    event.preventDefault(); if (!view) return;
+    const sph = currentSpherical();
+    const radius = Math.min(Math.max(sph.radius * (event.deltaY > 0 ? 1.1 : 0.9), view.controls.minDistance), view.controls.maxDistance);
+    orbitTo(sph.theta, sph.phi, radius);
+  }, { passive: false });
+}
+function stepCube(time) {
+  if (view.snap) {
+    const k = Math.min((time - view.snap.start) / 380, 1), ease = 1 - Math.pow(1 - k, 3);
+    orbitTo(view.snap.theta + view.snap.dTheta * ease, view.snap.phi + (view.snap.toPhi - view.snap.phi) * ease, view.snap.radius);
+    if (k >= 1) view.snap = null;
+  }
+  const cube = view.cube;
+  cube.camera.position.copy(view.camera.position).sub(view.controls.target).setLength(5);
+  cube.camera.up.copy(view.camera.up); cube.camera.lookAt(0, 0, 0);
+  cube.renderer.render(cube.scene, cube.camera);
 }
 async function show(file) {
   if (!mount) return;
@@ -432,6 +511,7 @@ function build(loaded, isObj) {
   controls.autoRotate = !reduceMotion; controls.autoRotateSpeed = 1.1;
   controls.addEventListener('start', () => setSpin(false));
   mount.innerHTML = ''; mount.appendChild(renderer.domElement);
+  const cube = makeCube(); mount.appendChild(cube.renderer.domElement); wireCube(cube);
   const observer = new ResizeObserver(() => {
     const w = Math.max(mount.clientWidth, 280), h = Math.max(mount.clientHeight, 240);
     renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -442,10 +522,11 @@ function build(loaded, isObj) {
   const tick = (time) => {
     const progress = duration ? Math.min((time - started) / duration, 1) : 1;
     clip.constant = (1 - Math.pow(1 - progress, 2)) * (modelHeight + 1);
-    controls.update(); renderer.render(scene, camera);
+    if (!view.snap) controls.update();
+    renderer.render(scene, camera); stepCube(time);
     view.frame = requestAnimationFrame(tick);
   };
-  view = { renderer, controls, camera, home, target, observer, frame: 0 };
+  view = { renderer, controls, camera, home, target, observer, cube, snap: null, frame: 0 };
   view.frame = requestAnimationFrame(tick);
   if (tools) { tools.hidden = false; setSpin(controls.autoRotate); }
 }
