@@ -3,7 +3,7 @@ import { validPackageId } from './packages.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import nodemailer from 'nodemailer';
+import { sendPersonalQuoteMail } from './autoquote.js';
 import { carriers, carrierOf } from './carriers.js';
 import { sessionUser, isAdmin, fillTrackingFromMyParcel } from './myparcel.js';
 import { readClaims, applyClaims, setClaim, releaseClaim } from './claims.js';
@@ -199,29 +199,10 @@ export async function writeQuotes(quotes) {
   await writeFile(quotesFilePath, JSON.stringify(quotes, null, 2));
 }
 
-function transporter() {
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'smtp.transip.email',
-    port: Number(process.env.SMTP_PORT || 465),
-    secure: String(process.env.SMTP_SECURE || 'true') === 'true',
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-  });
-}
-
-function quoteEmailHtml(quote) {
-  const url = portalUrl(quote);
-  const rows = quoteLines(quote).map((line) => {
-    const lineTotal = money(line.qty || 1) * money(line.unit || 0);
-    return `<tr><td style="padding:10px;border-bottom:1px solid #e5e7eb"><strong>${escapeHtml(line.label || 'Regel')}</strong>${line.description ? `<br><span style="color:#667085">${escapeHtml(line.description)}</span>` : ''}</td><td style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right">${escapeHtml(line.qty || 1)}</td><td style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right">€ ${fmt(line.unit)}</td><td style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right"><strong>€ ${fmt(lineTotal)}</strong></td></tr>`;
-  }).join('');
-  return `<div style="margin:0;padding:0;background:#f4f6f5;font-family:Arial,sans-serif;color:#101820"><div style="max-width:680px;margin:0 auto;padding:28px 16px"><div style="background:#fff;border:1px solid #e5e7eb;border-radius:24px;overflow:hidden"><div style="padding:28px;background:#101820;color:#fff"><div style="font-size:24px;font-weight:900">pr3nt.nl</div><h1 style="margin:20px 0 8px;font-size:32px;line-height:1.05">Je offerte staat klaar</h1><p style="margin:0;color:#d7dde0">Bekijk de offerte, geef akkoord en betaal daarna veilig via je portaal.</p></div><div style="padding:28px"><p>Hoi ${escapeHtml(quote.name || '')},</p><p>We hebben je 3D-print aanvraag bekeken. Je offerte staat klaar in je klantportaal.</p><table style="width:100%;border-collapse:collapse;margin:18px 0"><thead><tr><th style="text-align:left;padding:10px;border-bottom:1px solid #e5e7eb">Omschrijving</th><th style="text-align:right;padding:10px;border-bottom:1px solid #e5e7eb">Aantal</th><th style="text-align:right;padding:10px;border-bottom:1px solid #e5e7eb">Prijs</th><th style="text-align:right;padding:10px;border-bottom:1px solid #e5e7eb">Totaal</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3" style="padding:12px;text-align:right;font-weight:900">Totaal</td><td style="padding:12px;text-align:right;font-weight:900">€ ${fmt(quoteTotal(quote))}</td></tr></tfoot></table><p><a href="${url}" style="display:inline-block;background:#00d084;color:#082115;text-decoration:none;padding:14px 20px;border-radius:999px;font-weight:800">Offerte bekijken en accepteren</a></p><p style="font-size:14px;color:#667085;line-height:1.5">Werkt de knop niet? Kopieer deze link:<br><span style="word-break:break-all">${url}</span></p></div></div></div></div>`;
-}
-
 async function notifyCustomerQuoteSent(quote) {
   if (!quote.email || quote.quoteSentAt || quoteTotal(quote) <= 0 || quote.archivedAt) return;
-  const mailer = transporter();
-  const from = process.env.MAIL_FROM || process.env.SMTP_USER;
-  await mailer.sendMail({ from, to: quote.email, subject: 'Je offerte van pr3nt.nl staat klaar', html: quoteEmailHtml(quote) });
+  // Een gewone, persoonlijke mail met de prijsopbouw en de betaallink (zie autoquote.js), geen opgemaakte nieuwsbrief.
+  await sendPersonalQuoteMail(quote);
   quote.quoteSentAt = new Date().toISOString();
   quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
   quote.messages.push({ from: 'pr3nt', text: 'De offerte is verstuurd naar je e-mailadres.', createdAt: quote.quoteSentAt });

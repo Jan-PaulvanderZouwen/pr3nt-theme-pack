@@ -7,6 +7,7 @@ import { registerShippingAddressRoutes } from './shippingaddress.js';
 import { registerPortalMobileRoutes } from './portalmobile.js';
 import { registerPortalCheckoutCopyRoutes } from './portalcheckoutcopy.js';
 import { exportQuoteDesigns } from './designsync.js';
+import { sendPersonalQuoteMail } from './autoquote.js';
 import { carrierName, trackingUrl } from './carriers.js';
 import { shippingOf } from './shippingcontext.js';
 import { fmt, money, quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent } from './vat.js';
@@ -135,7 +136,8 @@ async function sendQuoteReadyMailIfNeeded(quotes, quote) {
   if (quote.status !== 'quote_sent' || quoteSubtotalExVat(quote) <= 0 || !payUrl) return false;
   if (quote.mollieQuoteMailSentAt && quote.mollieQuoteMailSentUrl === payUrl) return false;
 
-  await sendCustomerMail(quote, labels.quote_sent, messages.quote_sent, 'betaal veilig via Mollie');
+  // De offertemail zelf (met betaallink) ging al mee bij het opslaan: dan geen tweede mail sturen.
+  if (!quote.quoteSentAt) await sendPersonalQuoteMail(quote);
   const now = new Date().toISOString();
   quote.mollieQuoteMailSentAt = now;
   quote.mollieQuoteMailSentUrl = payUrl;

@@ -122,6 +122,21 @@ npm start
 
 Gebruik daarna bijvoorbeeld PM2 en Nginx reverse proxy.
 
+## Automatische offerte
+
+Na elke aanvraag rekent de app per model filament (gram) en printuren uit, kiest de pakketmaat en zet de
+offerteregels als concept bij de order (`src/autoquote.js`). Met PrusaSlicer op de server wordt het model echt
+gesliced met Bambu Lab-snelheden (`slicer/pr3nt-standaard.ini`); zonder slicer schat de app het uit het model.
+
+```bash
+apt install prusa-slicer   # eenmalig, voor echte slicertijden
+```
+
+- Prijzen, opstarttijd, levertijd en de standaardtekst van de mail: beheer > Offerteberekening (`/admin/offerte-berekening`).
+- Automatisch versturen staat standaard uit; zet het daar aan als de berekeningen kloppen.
+- `SLICER_PATH` in `.env` voor een ander pad naar PrusaSlicer, of `SLICER_PATH=off` om alleen te schatten.
+- Proefdraaien op echte orders zonder iets te veranderen: `node scripts/schat-offertes.mjs 8`.
+
 ## Website-CMS (pr3nt.nl beheren)
 
 Alles van pr3nt.nl beheer je op:
