@@ -76,19 +76,19 @@ function shipPage({ context, user, flash = '', warn = '' }) {
 // notify: false als de producent het label zelf maakt; die krijgt het dan direct op het scherm en per mail.
 // Eén zending tegelijk per order: een dubbele klik maakt zo nooit twee (betaalde) labels.
 const busy = new Set();
-export async function makeLabel(ids = [], { notify = true } = {}) {
+export async function makeLabel(ids = [], { notify = true, carrier = 0 } = {}) {
   if (ids.some((id) => busy.has(id))) return { error: 'Dit label wordt al gemaakt. Ververs de pagina over een paar seconden.' };
   ids.forEach((id) => busy.add(id));
-  try { return await makeLabelNow(ids, notify); } finally { ids.forEach((id) => busy.delete(id)); }
+  try { return await makeLabelNow(ids, notify, carrier); } finally { ids.forEach((id) => busy.delete(id)); }
 }
-async function makeLabelNow(ids, notify) {
+async function makeLabelNow(ids, notify, carrier) {
   const quotes = await readQuotes();
   const bundle = ids.map((id) => quotes.find((quote) => quote.id === id && !quote.archivedAt)).filter(Boolean);
   if (!bundle.length) return { error: 'Order niet gevonden.' };
   if (bundle.some((quote) => quote.myParcelShipmentId)) return { error: 'Een van deze orders heeft al een label.' };
   if (new Set(bundle.map((quote) => quote.producer || '')).size > 1) return { error: 'Deze orders liggen bij verschillende producenten, dus ze kunnen niet in één pakket.' };
   let outcome;
-  try { outcome = await createMyParcelShipmentForQuote(bundle[0], bundle); } catch (error) { outcome = { error: error.message }; }
+  try { outcome = await createMyParcelShipmentForQuote(bundle[0], bundle, { carrier }); } catch (error) { outcome = { error: error.message }; }
   if (!outcome.shipmentId) return { error: outcome.error || outcome.reason || 'MyParcel maakte geen zending.' };
   // Opnieuw inlezen en alleen de MyParcel-velden zetten, zodat niks anders verloren gaat.
   const latest = await readQuotes();
@@ -158,6 +158,9 @@ const flashText = {
 export function registerPayoutViewRoutes(app) {
   const admin = adminOnly();
 
+  // Verzenden is geen eigen pagina meer: producenten maken hun labels zelf en alles wat klaar is staat in Productie.
+  // Oude links en bladwijzers komen daar terecht. De oude pagina blijft bereikbaar met ?oud=1.
+  app.get('/admin/verzenden', admin, async (req, res, next) => (req.query.oud === '1' || req.query.made || req.query.error ? next() : res.redirect('/admin/work')));
   app.get('/admin/verzenden', admin, async (req, res) => {
     const context = await adminContext(req.internalUser);
     const made = Number(req.query.made || 0);

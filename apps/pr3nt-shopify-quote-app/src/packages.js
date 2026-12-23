@@ -18,6 +18,9 @@ export const myParcelCarriers = [
   { id: 12, name: 'UPS Standard', code: 'ups' },
 ];
 export const defaultCarrierId = 9;
+// Vervoerders waar een producent zelf een pakket kan wegbrengen (Europlus is zakelijk ophalen, dus niet).
+export const dropOffCarriers = myParcelCarriers.filter((carrier) => carrier.id !== 11);
+export const isCarrierId = (id) => myParcelCarriers.some((carrier) => carrier.id === Number(id));
 export function carrierInfo(id) { return myParcelCarriers.find((carrier) => carrier.id === Number(id)) || myParcelCarriers[0]; }
 
 export const packageSizes = [
