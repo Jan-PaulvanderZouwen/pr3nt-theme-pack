@@ -23,6 +23,7 @@ import { printOptionsHtml } from './printoptions.js';
 import { producerFee } from './producers.js';
 import { packageOptions, packageOf, pickupOption, shippingLineFor } from './packages.js';
 import { readReminderState, reminderEntry, reminderStatus } from './quotereminders.js';
+import { readAutoQuoteSettings, autoQuoteSummary, autoQuoteAgainForm, mailIntroField } from './autoquote.js';
 
 // ---------- Inloggen ----------
 
@@ -144,12 +145,23 @@ function packagePicker(quote, settings) {
   return `<div class="pkg" data-packages${paid ? ' data-paid' : ''}${fresh ? ' data-fresh' : ''}><div class="pkg-head"><strong>Verzending</strong><span class="muted small">${note}</span></div><div class="choice pkg-choice">${choices}</div><input type="hidden" name="packageSizeWas" form="quote-form" value="${e(current)}"></div>`;
 }
 
-function quoteEditor(quote, settings = {}) {
-  const lines = quoteLines(quote);
+// Nog geen eigen regels, wel een automatische berekening: die staat dan als concept in de regels.
+function draftLines(quote) {
+  if (quoteLines(quote).length || isPaid(quote) || quote.quoteSentAt) return null;
+  const lines = quote.autoQuote?.lines;
+  return Array.isArray(lines) && lines.length ? lines : null;
+}
+
+function quoteEditor(quote, settings = {}, autoSettings = {}) {
+  const draft = draftLines(quote);
+  const lines = draft || quoteLines(quote);
+  const shown = draft ? { ...quote, quoteLines: draft } : quote;
   const rows = (lines.length ? lines : [{}]).map(lineRow).join('');
-  const sent = quote.quoteSentAt ? `<span class="pill act">Gemaild ${e(ago(quote.quoteSentAt))}</span>` : lines.length ? '<span class="pill">Nog niet gemaild</span>' : '';
+  const sent = quote.quoteSentAt ? `<span class="pill act">Gemaild ${e(ago(quote.quoteSentAt))}</span>` : draft ? '<span class="pill">Berekend, nog niet verstuurd</span>' : lines.length ? '<span class="pill">Nog niet gemaild</span>' : '';
   const locked = isPaid(quote) ? '<p class="callout">Deze order is betaald. Pas de regels alleen aan als je dat ook met de klant hebt afgesproken.</p>' : '';
-  return `<section class="panel" id="offerte" aria-labelledby="quote-title"><div class="panel-head"><h2 id="quote-title">Offerte</h2>${sent}</div><div class="panel-body">${locked}<div class="qlines" data-lines><div class="qline qline-head" aria-hidden="true"><span>Omschrijving</span><span>Aantal</span><span>Prijs excl.</span><span class="r">Totaal</span><span></span></div>${rows}</div>${packagePicker(quote, settings)}<template id="qline-template">${lineRow({})}</template><div class="qline-tools"><div class="btn-row"><button class="btn" type="button" data-add-line>+ Regel</button><button class="btn btn-quiet" type="button" data-template-lines data-template='${e(JSON.stringify(quoteTemplate))}'>Standaardofferte laden</button></div><dl class="totals" data-vat="${vatRatePercent()}"><dt>Subtotaal excl. btw</dt><dd class="num" data-sum="sub">${euro(quoteSubtotalExVat(quote))}</dd><dt>Btw ${vatRatePercent().toLocaleString('nl-NL', { maximumFractionDigits: 2 })}%</dt><dd class="num" data-sum="vat">${euro(quoteVatAmount(quote))}</dd><dt class="grand">Klant betaalt</dt><dd class="num grand" data-sum="total">${euro(quoteTotalInclVat(quote))}</dd></dl></div></div></section>`;
+  const auto = quote.requestType !== 'no_model' && quote.source !== 'webshop' && !isPaid(quote) ? autoQuoteSummary(quote, { e }) : '';
+  const mail = lines.length && !isPaid(quote) && quote.source !== 'webshop' ? mailIntroField(quote, autoSettings, { e }) : '';
+  return `<section class="panel" id="offerte" aria-labelledby="quote-title"><div class="panel-head"><h2 id="quote-title">Offerte</h2>${sent}<a class="muted small" href="/admin/offerte-berekening">Prijzen en mail</a></div><div class="panel-body">${locked}${auto}<div class="qlines" data-lines><div class="qline qline-head" aria-hidden="true"><span>Omschrijving</span><span>Aantal</span><span>Prijs excl.</span><span class="r">Totaal</span><span></span></div>${rows}</div>${packagePicker(quote, settings)}<template id="qline-template">${lineRow({})}</template><div class="qline-tools"><div class="btn-row"><button class="btn" type="button" data-add-line>+ Regel</button><button class="btn btn-quiet" type="button" data-template-lines data-template='${e(JSON.stringify(quoteTemplate))}'>Standaardofferte laden</button></div><dl class="totals" data-vat="${vatRatePercent()}"><dt>Subtotaal excl. btw</dt><dd class="num" data-sum="sub">${euro(quoteSubtotalExVat(shown))}</dd><dt>Btw ${vatRatePercent().toLocaleString('nl-NL', { maximumFractionDigits: 2 })}%</dt><dd class="num" data-sum="vat">${euro(quoteVatAmount(shown))}</dd><dt class="grand">Klant betaalt</dt><dd class="num grand" data-sum="total">${euro(quoteTotalInclVat(shown))}</dd></dl></div>${mail}</div>${quote.autoQuote || quote.requestType !== 'no_model' ? autoQuoteAgainForm(quote) : ''}</section>`;
 }
 
 function messageList(quote, settings = {}) {
@@ -275,6 +287,7 @@ function nextStep(quote, settings, reminder = null) {
   const link = String(quote.trackingCode || '').trim() ? trackingUrl(quote, shipping) : '';
   const step = (title, text, actions = '') => `<section class="next" aria-label="Volgende stap"><span class="label">Volgende stap</span><div class="next-main"><div><h2>${title}</h2><p>${text}</p></div>${actions ? `<div class="btn-row">${actions}</div>` : ''}</div></section>`;
   if (isWaiting(quote)) return step('Wacht op reactie van de klant', `Je hebt ${e(name)} iets gevraagd. Zodra er antwoord is, zie je het in het gesprek.`, '<a class="btn" href="#gesprek">Naar gesprek</a>');
+  if (needsQuote(quote) && draftLines(quote)) return step('Offerte controleren en versturen', `De prijs is uit het model berekend. Kijk de regels en de mailtekst na; bij opslaan krijgt ${e(name)} de offerte met een betaallink.`, '<a class="btn btn-dark" href="#offerte">Naar offerte</a>');
   if (needsQuote(quote)) return step(lines ? 'Offerte afmaken en versturen' : 'Maak de offerte', `Vul de regels in of laad de standaardofferte. Bij opslaan krijgt ${e(name)} automatisch een mail met de prijs en een betaallink.`, '<a class="btn btn-dark" href="#offerte">Naar offerte</a>');
   if (quote.status === 'quote_sent' && !isAccepted(quote)) {
     if (!quote.quoteSentAt) return step(`Wacht op akkoord van ${e(name)}`, 'De offerte staat in het portaal, maar is nog niet gemaild. Sla op om hem te versturen.');
@@ -319,7 +332,7 @@ function savedNotice(quote, saved) {
   return notice('Opgeslagen.');
 }
 
-function detailPage({ quote, quotes, settings, user, context, saved, reminder }) {
+function detailPage({ quote, quotes, settings, user, context, saved, reminder, autoSettings = {} }) {
   const portal = portalUrl(quote);
   const shop = quote.source === 'webshop';
   const created = quote.createdAt ? `${shop ? 'besteld' : 'aangevraagd'} ${ago(quote.createdAt)}` : '';
@@ -332,7 +345,7 @@ function detailPage({ quote, quotes, settings, user, context, saved, reminder })
   const paid = isPaid(quote) ? '1' : '0';
   const sent = quote.quoteSentAt ? '1' : '0';
   const savebar = `<div class="savebar" data-savebar><span class="savebar-text" data-save-text>Alles is opgeslagen</span><span class="muted small kbd-hint">Ctrl + S</span><form id="quote-form" method="post" action="/admin/quotes/${encodeURIComponent(quote.id)}" data-dirty-form data-paid="${paid}" data-sent="${sent}"><button class="btn btn-primary" type="submit" data-save-label>Opslaan</button></form></div>`;
-  const main = `<div class="stack">${quoteEditor(quote, settings)}${messagesPanel(quote, settings)}${filesPanel(quote)}</div>`;
+  const main = `<div class="stack">${quoteEditor(quote, settings, autoSettings)}${messagesPanel(quote, settings)}${filesPanel(quote)}</div>`;
   const side = `<div class="stack">${customerPanel(quote, quotes)}${requestPanel(quote)}${paymentPanel(quote)}${shippingPanel(quote)}${productionPanel(quote, settings)}${morePanel(quote)}</div>`;
   const body = `${savedNotice(quote, saved)}${head}<div class="detail-status">${statusBar(quote)}${nextStep(quote, settings, reminder)}</div><div class="detail-layout">${main}${side}</div>${savebar}`;
   return renderAdmin({ title: quote.name || quote.id, user, active: 'orders', context, body, scripts: viewerScript(quote, { first: fileVersions(quote).current[0]?.index }) });
@@ -423,7 +436,7 @@ export function registerAdminViewRoutes(app) {
     if (waitsForReply(quote)) quote.messagesReadAt = new Date().toISOString();
     await writeQuotes(quotes);
     const reminder = reminderEntry(await readReminderState(), quote);
-    res.send(detailPage({ quote, quotes, settings: context.settings, user: req.internalUser, context, saved: req.query.restored === '1' ? 'restored' : req.query.saved === '1', reminder }));
+    res.send(detailPage({ quote, quotes, settings: context.settings, user: req.internalUser, context, saved: req.query.restored === '1' ? 'restored' : req.query.saved === '1', reminder, autoSettings: await readAutoQuoteSettings() }));
   });
 
   // Uit het archief terughalen: de order komt terug met de status van vóór het archiveren.

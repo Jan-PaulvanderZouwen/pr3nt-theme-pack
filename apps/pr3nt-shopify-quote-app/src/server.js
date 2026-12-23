@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './admin.js';
 import { manualOrderPage, manualStartStatuses } from './manualorder.js';
-import { adminOnly } from './ui/adminshell.js';
+import { adminOnly, renderAdmin, pageHead } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
 import { sessionUser, isProducer } from './myparcel.js';
 import { isMine, phaseOf } from './producers.js';
@@ -44,6 +44,7 @@ import { registerPackageRoutes } from './packageroutes.js';
 import { registerLabelRoutes } from './labels.js';
 import { startTrackingSync } from './tracking.js';
 import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
+import { registerAutoQuoteRoutes } from './autoquote.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -388,6 +389,9 @@ registerProductionPricingRoutes(app);
 registerProducerInviteRoutes(app);
 registerMyParcelRoutes(app);
 registerMollieRoutes(app);
+
+// Automatische offerte: rekent na elke aanvraag, en bewaart de mailtekst vóór de opslaan-route (zie autoquote.js).
+registerAutoQuoteRoutes(app, { adminOnly, renderAdmin, pageHead, adminContext });
 
 // Statusmail middleware must run before admin routes so it can detect changes after admin saves.
 registerStatusMailRoutes(app);
