@@ -113,6 +113,7 @@ export function plainMailHtml(text = '') {
 const mb = (bytes) => `${(bytes / 1048576).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB`;
 const tooBigToAttach = (files) => files.reduce((sum, file) => sum + (file.size || 0), 0) > maxAttachMb * 1048576;
 
+// Alleen platte tekst, geen HTML-deel: leest als een gewone mail.
 async function sendOne({ to, subject, body, files, producer, entity }) {
   const links = tooBigToAttach(files);
   const text = personalize(body, producer) + (links && files.length ? `\n\nBestanden downloaden:\n${files.map((file) => `${file.name} (${mb(file.size)}): ${file.url}`).join('\n')}` : '');
@@ -121,7 +122,6 @@ async function sendOne({ to, subject, body, files, producer, entity }) {
     to,
     replyTo: replyAddress(),
     subject,
-    html: plainMailHtml(text),
     text,
     attachments: links ? [] : files.map((file) => ({ filename: file.name, path: file.path })),
     entityRefId: entity,
