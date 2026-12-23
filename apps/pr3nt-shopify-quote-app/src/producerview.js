@@ -1,6 +1,7 @@
 // Het producentendashboard: Overzicht, Vergoeding, Statistieken en Account. Filament staat in workview.js (/admin/filament).
 // Productie zelf (accepteren, klaar melden, verzenden) staat in workview.js.
 import { e } from './ui/layout.js';
+import { latestMailingFor, mailingNotice } from './producermailing.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
 import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
@@ -8,6 +9,7 @@ import { inProduction, phaseOf, offeredTo, producerFee, accountOf, sameUser } fr
 import { readFilament, canonicalOption, shopQuote } from './filament.js';
 import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament, availableFor, setChargePayment } from './payouts.js';
 import { createMolliePayment } from './mollie.js';
+import { dropOffCarriers, isCarrierId } from './packages.js';
 import { notifyFilamentOrder } from './producermail.js';
 
 const money = (value) => { const number = Number(String(value ?? '0').replace(',', '.')); return Number.isFinite(number) ? number : 0; };
@@ -47,7 +49,7 @@ function miniRow(quote, right, action = '') {
 
 // ---------- Overzicht ----------
 
-function overviewPage({ context, account, balance, user }) {
+function overviewPage({ context, account, balance, user, mailing = null }) {
   const { quotes, settings } = context;
   const fresh = quotes.filter((quote) => inProduction(quote) && phaseOf(quote) === 'new' && offeredTo(user, quote, settings));
   const making = balance.making;
@@ -66,7 +68,7 @@ function overviewPage({ context, account, balance, user }) {
     : `<div class="panel">${emptyState('Geen nieuwe orders', account.paused === 'on' ? 'Je staat op pauze.' : 'Je krijgt een mail bij een nieuwe order.')}</div>`;
   const pause = account.paused === 'on' ? '' : '<form method="post" action="/admin/work/pauze"><input type="hidden" name="paused" value="on"><button class="btn btn-quiet" type="submit" title="Geen nieuwe orders en mails, bijvoorbeeld tijdens vakantie">Pauze nemen</button></form>';
   const head = pageHead({ title: 'Overzicht', text: making.length ? `Je hebt ${plural(making.length, 'order', 'orders')} lopen.` : fresh.length ? 'Er zijn nieuwe orders.' : 'Geen lopende orders.', actions: `<a class="btn btn-dark" href="/admin/work">Naar productie</a>${pause}` });
-  const body = `${head}${setupNotices(account)}${kpis}<div class="grid-2 even"><section class="work-group"><header><h2>Nu bij jou</h2><span class="lane-count num">${making.length}</span></header>${mine}</section><section class="work-group"><header><h2>Nieuwe orders</h2><span class="lane-count num">${fresh.length}</span><small>vergoeding vooraf bekend</small></header>${offers}</section></div>`;
+  const body = `${head}${setupNotices(account)}${mailingNotice(mailing, account)}${kpis}<div class="grid-2 even"><section class="work-group"><header><h2>Nu bij jou</h2><span class="lane-count num">${making.length}</span></header>${mine}</section><section class="work-group"><header><h2>Nieuwe orders</h2><span class="lane-count num">${fresh.length}</span><small>vergoeding vooraf bekend</small></header>${offers}</section></div>`;
   return renderAdmin({ title: 'Overzicht', user, active: 'p-home', context, body: `<div data-work-live data-refresh="60">${body}</div>` });
 }
 
@@ -146,7 +148,7 @@ function accountPage({ context, account, user, flash = '', error = '' }) {
 <section class="panel" id="uitbetaling"><div class="panel-head"><h2>Uitbetaling</h2>${validIban(account.iban) ? '<span class="pill ok">Ingevuld</span>' : '<span class="pill wait">Nog invullen</span>'}</div><div class="panel-body"><div class="field-grid"><label class="field wide"><span>IBAN</span><input name="iban" value="${e(formatIban(account.iban || ''))}" placeholder="NL00 BANK 0123 4567 89" autocomplete="off" spellcheck="false" maxlength="42"></label><label class="field wide"><span>Op naam van</span><input name="accountName" value="${e(account.accountName || '')}" placeholder="${e(account.name || 'Naam rekeninghouder')}" maxlength="120"></label></div></div></section>
 </div><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Meldingen en beschikbaarheid</h2></div><div class="panel-body" style="display:grid;gap:14px">${toggle('notifyNew', account.notifyNew !== 'off', 'Mail me bij nieuwe orders', 'Mails over je eigen orders, labels en uitbetalingen krijg je altijd.')}${toggle('paused', account.paused === 'on', 'Pauze', 'Geen nieuwe orders en mails, bijvoorbeeld tijdens vakantie of als je printer stuk is.')}${toggle('stockCheck', account.stockCheck !== 'off', 'Filamentwaarschuwing bij nieuwe orders', 'Waarschuwt als je volgens je voorraad te weinig van het juiste filament hebt. Zet uit als je je voorraad niet bijhoudt.')}</div></section>
-<section class="panel"><div class="panel-head"><h2>Verzendlabels</h2></div><div class="panel-body"><span class="label">Formaat</span><div class="choice pkg-choice">${[['A6', 'A6, labelprinter', '10 × 15 cm'], ['A4', 'A4, gewone printer', 'label linksboven op een vel']].map(([id, name, hint]) => `<label><input type="radio" name="labelFormat" value="${id}" ${(account.labelFormat || 'A6') === id ? 'checked' : ''}><span><strong>${name}</strong><small>${hint}</small></span></label>`).join('')}</div><p class="muted small">Zodra Pr3nt het label maakt, krijg je het in dit formaat als PDF per mail. Bij het printen kun je altijd nog een ander formaat kiezen.</p></div></section>
+<section class="panel"><div class="panel-head"><h2>Verzendlabels</h2></div><div class="panel-body"><span class="label">Formaat</span><div class="choice pkg-choice">${[['A6', 'A6, labelprinter', '10 × 15 cm'], ['A4', 'A4, gewone printer', 'label linksboven op een vel']].map(([id, name, hint]) => `<label><input type="radio" name="labelFormat" value="${id}" ${(account.labelFormat || 'A6') === id ? 'checked' : ''}><span><strong>${name}</strong><small>${hint}</small></span></label>`).join('')}</div><p class="muted small">Je krijgt het label in dit formaat als PDF per mail. Bij het maken kun je altijd nog een ander formaat kiezen.</p><label class="field" style="margin-top:12px"><span>Vervoerder van je voorkeur <small>(waar breng je pakketten het liefst heen?)</small></span><select name="carrierPref"><option value="">Geen voorkeur (Pr3nt kiest)</option>${dropOffCarriers.map((carrier) => `<option value="${carrier.id}" ${Number(account.carrierPref) === carrier.id ? 'selected' : ''}>${e(carrier.name)}</option>`).join('')}</select><small class="muted">Brievenbuspakjes gaan altijd met PostNL: dat is het goedkoopst en past door de brievenbus.</small></label></div></section>
 <section class="panel"><div class="panel-head"><h2>Wat kun je printen?</h2></div><div class="panel-body"><label class="field"><span>Materialen <small>(met komma's; leeg = alles)</small></span><input name="materials" value="${e(account.materials || '')}" placeholder="PLA, PETG" maxlength="200"></label><p class="muted small">Je ziet alleen nieuwe orders in deze materialen.</p></div></section>
 <section class="panel"><div class="panel-head"><h2>Wachtwoord</h2></div><div class="panel-body"><details class="reveal"><summary class="btn">Wachtwoord wijzigen</summary><div class="field-grid"><label class="field wide"><span>Huidig wachtwoord</span><input name="current" type="password" autocomplete="current-password"></label><label class="field"><span>Nieuw <small>(min. 10 tekens)</small></span><input name="password" type="password" minlength="10" autocomplete="new-password"></label><label class="field"><span>Nog een keer</span><input name="again" type="password" minlength="10" autocomplete="new-password"></label></div></details></div></section>
 </div></div><div class="savebar" data-savebar><span class="savebar-text" data-save-text>Alles is opgeslagen</span><button class="btn btn-primary" type="submit">Opslaan</button></div></form>`;
@@ -157,8 +159,8 @@ const cleanText = (value = '', max = 160) => String(value || '').replace(/[<>]/g
 
 export function registerProducerViewRoutes(app) {
   app.get('/admin/work/overzicht', producerOnly, async (req, res) => {
-    const data = await load(req.internalUser);
-    res.send(overviewPage({ ...data, user: req.internalUser }));
+    const [data, mailing] = await Promise.all([load(req.internalUser), latestMailingFor(req.internalUser.username)]);
+    res.send(overviewPage({ ...data, mailing, user: req.internalUser }));
   });
 
   app.post('/admin/work/pauze', producerOnly, async (req, res) => {
@@ -250,6 +252,7 @@ export function registerProducerViewRoutes(app) {
       notifyNew: body.notifyNew === 'on' ? '' : 'off', paused: body.paused === 'on' ? 'on' : '', stockCheck: body.stockCheck === 'on' ? '' : 'off', materials: cleanText(body.materials, 200),
       street: cleanText(body.street, 160), postalCode: cleanText(body.postalCode, 12).toUpperCase(), city: cleanText(body.city, 80),
       labelFormat: body.labelFormat === 'A4' ? 'A4' : body.labelFormat === 'A6' ? '' : account.labelFormat || '',
+      carrierPref: 'carrierPref' in body ? (isCarrierId(body.carrierPref) ? Number(body.carrierPref) : '') : account.carrierPref || '',
       ...(hash ? { passwordHash: hash } : {}),
     } : account)));
     if (name !== user.name) setInternalSession(res, { username: user.username, name, role: 'producer', imp: user.imp });

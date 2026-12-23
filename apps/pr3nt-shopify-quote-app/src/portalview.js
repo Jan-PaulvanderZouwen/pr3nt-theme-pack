@@ -125,7 +125,7 @@ function heading(quote, state) {
     accepted: ['Akkoord ontvangen', 'We zetten de betaallink voor je klaar. We starten met printen zodra de betaling binnen is.'],
     paid: ['Betaling ontvangen', quote.scheduledEndAt ? 'Bedankt. Je print is ingepland, hieronder zie je wanneer hij klaar is.' : 'Bedankt. We plannen je print in en laten het weten zodra hij op de printer ligt.'],
     print_queue: ['Je print wordt gemaakt', 'Je model staat in de wachtrij of ligt op de printer.'],
-    ready_to_ship: ['Klaar voor verzending', 'Je print is klaar en wordt verpakt.'],
+    ready_to_ship: ['Klaar voor verzending', quote.trackingCode ? `Je print is klaar en ingepakt. Het pakket gaat met ${carrierName(quote)}; zodra het is gescand, zie je via track & trace waar het is.` : 'Je print is klaar en wordt verpakt.'],
     shipped: ['Je pakket is onderweg', quote.trackingCode ? `Je pakket is verstuurd met ${carrierName(quote)}. Hiernaast volg je waar hij nu is.` : 'Je pakket is aan de vervoerder meegegeven.'],
     delivered: ['Geleverd', 'Veel plezier met je print. We horen graag hoe hij is bevallen.'],
   };
@@ -159,7 +159,8 @@ function actionPanel(quote, state) {
   if (state.canPay) {
     return `<div class="action"><span class="label">Openstaand bedrag</span>${amount}<a class="btn btn-primary" href="/portal/${token}/pay">Betaal veilig via Mollie</a>${addressHint}<p>Je betaalt met iDEAL of Bancontact.</p></div>`;
   }
-  if (state.status === 'shipped' && quote.trackingCode) {
+  // Track & trace tonen zodra hij er is, ook als het pakket nog wordt weggebracht.
+  if ((state.status === 'shipped' || state.status === 'ready_to_ship') && quote.trackingCode) {
     return `<div class="action"><span class="label">Track & trace</span>${trackingUrl(quote, shippingOf(quote)) ? `<a class="btn btn-primary" href="${e(trackingUrl(quote, shippingOf(quote)))}" target="_blank" rel="noopener">Volg je pakket</a>` : ''}<div class="code"><span>${e(quote.trackingCode)}</span><button class="btn btn-quiet" type="button" data-copy="${e(quote.trackingCode)}">Kopiëren</button></div><p>Verstuurd met ${e(carrierName(quote))}.</p></div>`;
   }
   if (state.paid && state.status !== 'delivered' && state.status !== 'shipped' && addressHint) {
@@ -322,14 +323,20 @@ export function filamentColor(name = '') {
   return match ? match[1] : 0x9aa3ac;
 }
 
+// Printplaat in het 3D-voorbeeld. Standaard Bambu Lab X1/P1/A1 (256 × 256 × 256 mm); aan te passen met PRINT_BED_MM (bijv. 256 of 256x256x256).
+export function printBed() {
+  const parts = String(process.env.PRINT_BED_MM || '').split(/[x×*,\s]+/).map(Number).filter((value) => value > 20 && value < 2000);
+  return { size: parts[0] || 256, height: parts[2] || parts[1] || parts[0] || 256 };
+}
+
 export function viewerScript(quote, { first, urlFor } = {}) {
   const files = quoteFiles(quote).map((file, index) => ({ index, name: fileName(file), url: urlFor ? urlFor(file) : file.url }));
   if (!files.length) return '';
-  const config = { files, first: Number.isInteger(first) ? first : -1, color: filamentColor(quote.color) };
+  const config = { files, first: Number.isInteger(first) ? first : -1, color: filamentColor(quote.color), bed: printBed() };
   return `<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script><script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-const { files, first, color } = ${JSON.stringify(config).replace(/</g, '\\u003c')};
+const { files, first, color, bed } = ${JSON.stringify(config).replace(/</g, '\\u003c')};
 const mount = document.getElementById('viewer');
 const tools = document.querySelector('.viewer-tools');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -341,6 +348,22 @@ function message(text, url) {
   if (url) { const a = document.createElement('a'); a.className = 'btn'; a.href = url; a.textContent = 'Bestand downloaden'; box.appendChild(a); }
   mount.appendChild(box);
 }
+// Maten van het model (B × D × H) onder het voorbeeld, met een waarschuwing als het niet op de plaat past.
+const fmt = (value) => (value >= 100 ? Math.round(value) : Math.round(value * 10) / 10).toLocaleString('nl-NL');
+function showSize(size, fits) {
+  const wrap = mount.closest('.viewer-wrap');
+  if (!wrap) return;
+  let box = wrap.querySelector('.viewer-size');
+  if (!box) { box = document.createElement('p'); box.className = 'viewer-size'; mount.insertAdjacentElement('afterend', box); }
+  box.hidden = !size;
+  if (!size) return;
+  box.classList.toggle('is-warn', !fits);
+  box.innerHTML = '';
+  const dims = document.createElement('strong'); dims.textContent = fmt(size.x) + ' × ' + fmt(size.z) + ' × ' + fmt(size.y) + ' mm';
+  const note = document.createElement('span');
+  note.textContent = fits ? 'breedte × diepte × hoogte, op schaal op een printplaat van ' + bed.size + ' × ' + bed.size + ' mm' : 'Past niet in één keer op een printplaat van ' + bed.size + ' × ' + bed.size + ' × ' + bed.height + ' mm';
+  box.append(dims, note);
+}
 function loading() {
   mount.innerHTML = '<div class="viewer-msg"><span class="nozzle" aria-hidden="true"><i></i></span><p>Model wordt geladen</p></div>';
 }
@@ -351,7 +374,7 @@ function reset() {
 async function show(file) {
   if (!mount) return;
   document.querySelectorAll('.file').forEach((item) => item.classList.toggle('is-active', Number(item.dataset.file) === file.index));
-  reset(); if (tools) tools.hidden = true;
+  reset(); showSize(null); if (tools) tools.hidden = true;
   if (!/\\.(stl|obj)$/i.test(file.name)) return message('Een 3D-voorbeeld kan alleen van STL- en OBJ-bestanden. Dit bestand kun je wel downloaden.', file.url);
   loading();
   try {
@@ -378,25 +401,32 @@ function build(loaded, isObj) {
   // STL's zijn meestal Z-boven; zet het model rechtop op de plaat.
   if (!isObj) object.rotation.x = -Math.PI / 2;
   const holder = new THREE.Group(); holder.add(object); scene.add(holder);
+  // Op schaal: STL en OBJ zijn in millimeters, net als de printplaat. We schalen dus niet.
   let box = new THREE.Box3().setFromObject(holder);
-  const size = box.getSize(new THREE.Vector3());
-  const scale = 120 / Math.max(size.x, size.y, size.z, 1);
-  holder.scale.setScalar(scale);
-  box = new THREE.Box3().setFromObject(holder);
   const center = box.getCenter(new THREE.Vector3());
   holder.position.set(-center.x, -box.min.y, -center.z);
-  const modelHeight = box.max.y - box.min.y;
-  // Printplaat met raster
-  const bedSize = 220;
-  const bed = new THREE.Mesh(new THREE.BoxGeometry(bedSize, 3, bedSize), new THREE.MeshStandardMaterial({ color: 0x1b232b, roughness: .8 }));
-  bed.position.y = -1.6; scene.add(bed);
-  const grid = new THREE.GridHelper(bedSize, 22, 0x3b4651, 0x2c3640); grid.position.y = 0.05; scene.add(grid);
+  box = new THREE.Box3().setFromObject(holder);
+  const size = box.getSize(new THREE.Vector3());
+  const modelHeight = size.y;
+  // Printplaat met raster: fijne lijnen per cm, dikkere per 5 cm.
+  const bedSize = bed.size;
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(bedSize, 2, bedSize), new THREE.MeshStandardMaterial({ color: 0x4b535c, roughness: .85 }));
+  plate.position.y = -1.05; scene.add(plate);
+  const fine = new THREE.GridHelper(bedSize, Math.round(bedSize / 10), 0x5d666f, 0x5d666f); fine.position.y = 0.02; scene.add(fine);
+  const major = new THREE.GridHelper(bedSize, Math.max(1, Math.round(bedSize / 50)), 0x7d8790, 0x7d8790); major.position.y = 0.04; scene.add(major);
+  // Omtrek van het model, zodat je de maten ziet.
+  const outline = new THREE.Box3Helper(box, 0x00d084); outline.material.transparent = true; outline.material.opacity = .55; scene.add(outline);
+  const fits = size.x <= bedSize && size.z <= bedSize && size.y <= bed.height;
+  showSize(size, fits);
+  const longest = Math.max(size.x, size.y, size.z, 1);
+  const span = Math.max(bedSize * 1.15, longest * 1.7);
+  camera.near = Math.max(span / 2000, 0.05); camera.far = span * 30; camera.updateProjectionMatrix();
   const target = new THREE.Vector3(0, modelHeight * .45, 0);
-  const home = new THREE.Vector3(150, 110 + modelHeight * .5, 170);
+  const home = new THREE.Vector3(span * .5, span * .55 + modelHeight * .4, span * .72);
   camera.position.copy(home); camera.lookAt(target);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(target); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * .49;
-  controls.minDistance = 60; controls.maxDistance = 600;
+  controls.minDistance = Math.max(longest * .6, 5); controls.maxDistance = span * 4;
   controls.autoRotate = !reduceMotion; controls.autoRotateSpeed = 1.1;
   controls.addEventListener('start', () => setSpin(false));
   mount.innerHTML = ''; mount.appendChild(renderer.domElement);
