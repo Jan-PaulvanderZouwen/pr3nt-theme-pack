@@ -100,7 +100,7 @@
   document.querySelectorAll('[data-thread]').forEach(function (thread) { thread.scrollTop = thread.scrollHeight; });
 
   // Knoppen tonen dat er iets gebeurt en voorkomen dubbel versturen
-  document.querySelectorAll('form').forEach(function (form) {
+  document.querySelectorAll('form:not([data-own-busy])').forEach(function (form) {
     form.addEventListener('submit', function () {
       var button = form.querySelector('button[type="submit"]');
       if (!button) return;
