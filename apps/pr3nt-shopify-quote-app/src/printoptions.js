@@ -13,7 +13,7 @@ export const PRINT_CHOICES = Object.freeze({
 });
 
 const LABELS = { layerHeight: 'Laaghoogte', infill: 'Infill', walls: 'Wanden', supports: 'Support' };
-const SUPPORT_TEXT = { auto: 'Waar nodig', ja: 'Ja', nee: 'Nee, zonder support' };
+const SUPPORT_TEXT = { auto: 'Waar nodig', ja: 'Ja', nee: 'Vermijden waar mogelijk' };
 
 const num = (value) => {
   const n = Number(String(value ?? '').replace(',', '.').replace(/[^0-9.]/g, ''));
