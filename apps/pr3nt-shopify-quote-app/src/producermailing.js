@@ -12,6 +12,7 @@ import { transactionalMailOptions } from './mailutils.js';
 import { e } from './ui/layout.js';
 import { adminOnly, renderAdmin, pageHead, notice, emptyState, ago, plural, displayName } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
+import { readSignature, signatureForMail, signatureHtml, hasSignature } from './mailsignature.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
@@ -102,38 +103,44 @@ export function personalize(text = '', producer = {}) {
   return String(text || '').replace(/\{\s*naam\s*\}/gi, firstName(producer.name) || 'daar');
 }
 
-// Gewone mail: alinea's, geen kaart of knoppen. Links worden klikbaar.
-export function plainMailHtml(text = '') {
+// Gewone mail zoals uit Outlook: alinea's in een standaardletter, geen kaart, kleuren of knoppen. Links worden klikbaar.
+export function plainMailHtml(text = '', signature = '') {
   const linkify = (value) => value.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '<a href="$1">$1</a>');
-  const paragraphs = String(text || '').replace(/\r\n/g, '\n').trim().split(/\n{2,}/)
-    .map((block) => `<p style="margin:0 0 14px">${linkify(e(block)).replace(/\n/g, '<br>')}</p>`).join('');
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1d2125">${paragraphs}</div>`;
+  const paragraphs = String(text || '').replace(/\r\n/g, '\n').trim().split(/\n{2,}/).filter(Boolean)
+    .map((block) => `<p style="margin:0 0 12px">${linkify(e(block)).replace(/\n/g, '<br>')}</p>`).join('');
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">${paragraphs}${signature}</div>`;
 }
 
-const mb = (bytes) => `${(bytes / 1048576).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB`;
+const mb = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} MB`);
+// Vaste bijlagen uit de handtekening (fixed) gaan altijd als bijlage mee; alleen eigen bestanden kunnen een link worden.
 const tooBigToAttach = (files) => files.reduce((sum, file) => sum + (file.size || 0), 0) > maxAttachMb * 1048576;
 
-// Alleen platte tekst, geen HTML-deel: leest als een gewone mail.
-async function sendOne({ to, subject, body, files, producer, entity }) {
-  const links = tooBigToAttach(files);
-  const text = personalize(body, producer) + (links && files.length ? `\n\nBestanden downloaden:\n${files.map((file) => `${file.name} (${mb(file.size)}): ${file.url}`).join('\n')}` : '');
+// Eenvoudige mail met (als je die hebt) je handtekening eronder. Te grote bijlagen gaan als downloadlink mee.
+async function sendOne({ to, subject, body, files, producer, entity, signature = null }) {
+  const own = files.filter((file) => !file.fixed);
+  const links = tooBigToAttach(own);
+  const attach = links ? files.filter((file) => file.fixed) : files;
+  const linkText = links && own.length ? `\n\nBestanden downloaden:\n${own.map((file) => `${file.name} (${mb(file.size)}): ${file.url}`).join('\n')}` : '';
+  const message = personalize(body, producer) + linkText;
   await mailer().sendMail(transactionalMailOptions({
     from: mailingFrom(),
     to,
     replyTo: replyAddress(),
     subject,
-    text,
-    attachments: links ? [] : files.map((file) => ({ filename: file.name, path: file.path })),
+    html: plainMailHtml(message, signature?.html || ''),
+    text: `${message}${signature?.text ? `\n\n${signature.text}` : ''}`,
+    attachments: [...attach.map((file) => ({ filename: file.name, path: file.path })), ...(signature?.inline || [])],
     entityRefId: entity,
   }));
-  if (process.env.MAIL_TRANSPORT === 'json') console.log(`[mailing] ${to} · ${subject}`);
+  console.log(`[mailing] verstuurd naar ${to} · ${subject}`);
 }
 
 // ---------- Pagina ----------
 
-const defaultBody = (user) => `Hoi {naam},\n\n\n\nMet creatieve groet,\n${displayName(user) || 'Pr3nt'}`;
+// Met een handtekening komt de groet daaruit; zonder handtekening zetten we hem in de tekst.
+const defaultBody = (user, signature) => (signature && hasSignature(signature) ? 'Hoi {naam},\n\n' : `Hoi {naam},\n\n\n\nMet creatieve groet,\n${displayName(user) || 'Pr3nt'}`);
 
-function composePage({ user, context, producers, draft = {}, files = [], mailings = [], flash = '', warn = '' }) {
+function composePage({ user, context, producers, signature, draft = {}, files = [], mailings = [], flash = '', warn = '' }) {
   const picked = draft.to ? new Set(draft.to) : new Set(producers.filter(defaultPick).map((producer) => producer.username));
   const rows = producers.map((producer) => {
     const tags = [producer.paused ? '<em class="tag-rush">pauze</em>' : '', !producer.active ? '<small class="muted">nog niet ingelogd</small>' : ''].filter(Boolean).join(' ');
@@ -141,14 +148,24 @@ function composePage({ user, context, producers, draft = {}, files = [], mailing
   }).join('');
   const reachable = producers.filter((producer) => producer.email).length;
   const toggles = reachable > 1 ? '<div class="btn-row"><button class="btn btn-quiet btn-sm" type="button" data-pick="all">Iedereen</button><button class="btn btn-quiet btn-sm" type="button" data-pick="none">Niemand</button></div>' : '';
-  const fileList = files.length ? `<ul class="request-list">${files.map((file) => `<li class="request"><span><strong>${e(file.name)}</strong><small>${e(mb(file.size))}</small></span><label class="check"><input type="checkbox" name="dropFile" value="${e(file.stored)}"><span><small>weghalen</small></span></label></li>`).join('')}</ul>` : '';
+  const useSig = draft.posted ? draft.useSignature : true;
+  const sigPicked = draft.posted ? new Set(draft.sigFiles || []) : new Set(signature.files.map((file) => file.stored));
+  const fileRows = [
+    ...signature.files.map((file) => `<li class="request"><span><strong>${e(file.name)}</strong><small>vaste bijlage</small></span><label class="check"><input type="checkbox" name="sigFile" value="${e(file.stored)}" ${sigPicked.has(file.stored) ? 'checked' : ''}><span><small>meesturen</small></span></label></li>`),
+    ...files.map((file) => `<li class="request"><span><strong>${e(file.name)}</strong><small>${e(mb(file.size))}</small></span><label class="check"><input type="checkbox" name="dropFile" value="${e(file.stored)}"><span><small>weghalen</small></span></label></li>`),
+  ];
+  const fileList = `<ul class="request-list" data-file-list>${fileRows.join('')}</ul>`;
+  const sigBlock = hasSignature(signature)
+    ? `<div class="field"><label class="check"><input type="checkbox" name="useSignature" value="on" ${useSig ? 'checked' : ''}><span>Handtekening toevoegen <a class="small" href="/admin/instellingen/handtekening">wijzigen</a></span></label><div class="muted" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;border-left:3px solid #e3ded6;padding:4px 0 4px 12px">${signatureHtml(signature)}</div></div>`
+    : '<p class="muted small"><a href="/admin/instellingen/handtekening">Handtekening instellen</a></p>';
 
-  const form = `<form method="post" action="/admin/producenten/mailing" enctype="multipart/form-data" class="grid-2" data-mailing>
+  const form = `<form method="post" action="/admin/producenten/mailing" enctype="multipart/form-data" class="grid-2" data-mailing data-own-busy>
 <input type="hidden" name="concept" value="${e(draft.id || '')}">
 <section class="panel"><div class="panel-head"><h2>Bericht</h2></div><div class="panel-body">
 <label class="field"><span>Onderwerp</span><input class="form-control" name="subject" value="${e(draft.subject || '')}" required maxlength="160"></label>
-<label class="field"><span>Tekst <small>({naam} wordt de voornaam van de producent)</small></span><textarea class="form-control" name="body" rows="11" required maxlength="20000">${e(draft.body ?? defaultBody(user))}</textarea></label>
-<label class="field"><span>Bijlagen <small>(max ${maxFiles}, tot ${maxFileMb} MB per stuk)</small></span><input class="form-control" type="file" name="files" multiple></label>
+<label class="field"><span>Tekst <small>({naam} wordt de voornaam van de producent)</small></span><textarea class="form-control" name="body" rows="8" required maxlength="20000">${e(draft.body ?? defaultBody(user, signature))}</textarea></label>
+${sigBlock}
+<div class="field"><span>Bijlagen <small>(max ${maxFiles}, tot ${maxFileMb} MB per stuk)</small></span><input type="file" name="files" multiple hidden data-file-store><input class="form-control" type="file" multiple data-file-pick></div>
 ${fileList}
 ${files.length && tooBigToAttach(files) ? `<p class="muted small">Samen groter dan ${maxAttachMb} MB: de bestanden gaan als downloadlink in de mail mee.</p>` : ''}
 <div class="btn-row"><button class="btn btn-dark" type="submit" name="action" value="send" data-send-label>Versturen</button><button class="btn" type="submit" name="action" value="test" formnovalidate>Testmail naar mezelf</button></div>
@@ -163,7 +180,9 @@ ${files.length && tooBigToAttach(files) ? `<p class="muted small">Samen groter d
   const historyPanel = history ? `<section class="panel"><div class="panel-head"><h2>Eerder verstuurd</h2></div><div class="panel-body"><ul class="request-list">${history}</ul></div></section>` : '';
 
   const head = pageHead({ title: 'Mailing aan producenten', actions: '<a class="btn btn-quiet" href="/admin/website/producenten">Producenten</a>' });
-  const script = `<script>(function(){var form=document.querySelector('[data-mailing]');if(!form)return;var boxes=[].slice.call(form.querySelectorAll('input[name="to"]:not([disabled])'));var count=form.querySelector('[data-pick-count]');var send=form.querySelector('[data-send-label]');function update(){var n=boxes.filter(function(b){return b.checked}).length;if(count)count.textContent=n+' gekozen';if(send){send.textContent=n?'Versturen naar '+n+(n===1?' producent':' producenten'):'Versturen';send.disabled=!n;}}boxes.forEach(function(b){b.addEventListener('change',update)});[].slice.call(form.querySelectorAll('[data-pick]')).forEach(function(btn){btn.addEventListener('click',function(){boxes.forEach(function(b){b.checked=btn.getAttribute('data-pick')==='all'});update();})});form.addEventListener('submit',function(ev){var by=ev.submitter;if(by&&by.value==='send'){var n=boxes.filter(function(b){return b.checked}).length;if(!window.confirm('Deze mail nu versturen naar '+n+(n===1?' producent':' producenten')+'?'))ev.preventDefault();}});update();})();</script>`;
+  const script = `<script>(function(){var form=document.querySelector('[data-mailing]');if(!form)return;var boxes=[].slice.call(form.querySelectorAll('input[name="to"]:not([disabled])'));var count=form.querySelector('[data-pick-count]');var send=form.querySelector('[data-send-label]');function update(){var n=boxes.filter(function(b){return b.checked}).length;if(count)count.textContent=n+' gekozen';if(send){send.textContent=n?'Versturen naar '+n+(n===1?' producent':' producenten'):'Versturen';send.disabled=!n;}}boxes.forEach(function(b){b.addEventListener('change',update)});[].slice.call(form.querySelectorAll('[data-pick]')).forEach(function(btn){btn.addEventListener('click',function(){boxes.forEach(function(b){b.checked=btn.getAttribute('data-pick')==='all'});update();})});form.addEventListener('submit',function(ev){var by=ev.submitter;if(by&&by.value==='send'){var n=boxes.filter(function(b){return b.checked}).length;if(!window.confirm('Deze mail nu versturen naar '+n+(n===1?' producent':' producenten')+'?')){ev.preventDefault();return;}}if(by){setTimeout(function(){form.querySelectorAll('button[type=submit]').forEach(function(b){b.disabled=true});by.classList.add('is-busy');by.setAttribute('aria-busy','true');},0);}});window.addEventListener('pageshow',function(){form.querySelectorAll('button[type=submit]').forEach(function(b){b.disabled=false;b.classList.remove('is-busy');b.removeAttribute('aria-busy')});update();});
+var store=form.querySelector('[data-file-store]'),pick=form.querySelector('[data-file-pick]'),list=form.querySelector('[data-file-list]');if(store&&pick&&window.DataTransfer){var chosen=[];function sizeText(n){return n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toLocaleString('nl-NL',{maximumFractionDigits:1})+' MB';}function sync(){var dt=new DataTransfer();chosen.forEach(function(f){dt.items.add(f)});store.files=dt.files;list.querySelectorAll('[data-new-file]').forEach(function(li){li.remove()});chosen.forEach(function(f,i){var li=document.createElement('li');li.className='request';li.setAttribute('data-new-file','');li.innerHTML='<span><strong></strong><small></small></span><button type="button" class="btn btn-quiet btn-sm">Weghalen</button>';li.querySelector('strong').textContent=f.name;li.querySelector('small').textContent=sizeText(f.size);li.querySelector('button').addEventListener('click',function(){chosen.splice(i,1);sync();});list.appendChild(li);});}pick.addEventListener('change',function(){[].slice.call(pick.files).forEach(function(f){if(!chosen.some(function(c){return c.name===f.name&&c.size===f.size}))chosen.push(f);});pick.value='';sync();});}else if(store&&pick){pick.name='files';store.remove();}
+update();})();</script>`;
   const body = `${warn ? notice(warn, 'warn') : flash ? notice(flash, 'party') : ''}${head}${form}${historyPanel}`;
   return renderAdmin({ title: 'Mailing', user, active: 'mailing', context, body, scripts: script });
 }
@@ -195,10 +214,10 @@ export function registerProducerMailingRoutes(app) {
   const admin = adminOnly();
 
   const show = async (req, res, extra = {}) => {
-    const [context, mailings] = await Promise.all([adminContext(req.internalUser), readMailings()]);
+    const [context, mailings, signature] = await Promise.all([adminContext(req.internalUser), readMailings(), readSignature()]);
     const producers = producersOf(context.settings);
     const files = await draftFiles(extra.draft?.id);
-    res.send(composePage({ user: req.internalUser, context, producers, mailings, files, ...extra }));
+    res.send(composePage({ user: req.internalUser, context, producers, mailings, files, signature, ...extra }));
   };
 
   app.get('/admin/producenten/mailing', admin, async (req, res) => {
@@ -246,21 +265,25 @@ export function registerProducerMailingRoutes(app) {
     const subject = String(body.subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 160);
     const text = String(body.body || '').slice(0, 20000);
     const to = [...new Set([].concat(body.to || []).map(String))];
-    const draft = { id: draftId, subject, body: text, to };
-    const files = await draftFiles(draftId);
+    const draft = { id: draftId, subject, body: text, to, posted: true, useSignature: body.useSignature === 'on', sigFiles: [].concat(body.sigFile || []).map(String) };
+    const sig = await signatureForMail();
+    const signature = draft.useSignature && hasSignature(sig.signature) ? sig : null;
+    const own = await draftFiles(draftId);
+    const files = [...sig.files.filter((file) => draft.sigFiles.includes(file.stored)).map((file) => ({ ...file, fixed: true })), ...own];
     const settings = await readSettings();
     const producers = producersOf(settings);
 
     if (req.uploadError) return show(req, res, { draft, warn: req.uploadError.code === 'LIMIT_FILE_SIZE' ? `Een bijlage is groter dan ${maxFileMb} MB.` : req.uploadError.code === 'LIMIT_FILE_COUNT' ? `Maximaal ${maxFiles} bijlagen.` : 'Bijlage uploaden lukte niet.' });
-    if (files.length > maxFiles) return show(req, res, { draft, warn: `Maximaal ${maxFiles} bijlagen. Haal er een paar weg.` });
+    if (own.length > maxFiles) return show(req, res, { draft, warn: `Maximaal ${maxFiles} bijlagen. Haal er een paar weg.` });
     if (!subject || !text.trim()) return show(req, res, { draft, warn: 'Vul een onderwerp en een tekst in.' });
 
     if (body.action === 'test') {
+      // Eén testmail naar jezelf, met je eigen naam op de plek van {naam}. Er gaat niets naar producenten.
       const me = replyAddress();
-      const sample = producers.find((producer) => to.includes(producer.username)) || producers[0] || { name: 'Producent' };
+      const self = { name: displayName(req.internalUser) || 'Jan-Paul' };
       try {
-        await sendOne({ to: me, subject: `[Test] ${subject}`, body: text, files, producer: sample, entity: `pr3nt-mailing-test-${draftId}-${Date.now()}` });
-        return show(req, res, { draft, flash: `Testmail gestuurd naar ${me}, met de naam van ${firstName(sample.name) || 'een producent'} ingevuld.` });
+        await sendOne({ to: me, subject: `[Test] ${subject}`, body: text, files, producer: self, signature, entity: `pr3nt-mailing-test-${draftId}-${Date.now()}` });
+        return show(req, res, { draft, flash: `Testmail gestuurd naar ${me}. Er is niets naar producenten gegaan.` });
       } catch (error) {
         return show(req, res, { draft, warn: `Testmail niet gelukt: ${error.message}` });
       }
@@ -272,7 +295,7 @@ export function registerProducerMailingRoutes(app) {
     const mailing = { id: draftId, subject, body: text, attachments: files.map((file) => file.name), sentAt: new Date().toISOString(), by: req.internalUser?.username || 'admin', recipients: [] };
     for (const producer of recipients) {
       try {
-        await sendOne({ to: producer.email, subject, body: text, files, producer, entity: `pr3nt-mailing-${draftId}-${producer.username}` });
+        await sendOne({ to: producer.email, subject, body: text, files, producer, signature, entity: `pr3nt-mailing-${draftId}-${producer.username}` });
         mailing.recipients.push({ username: producer.username, name: producer.name, email: producer.email, ok: true });
       } catch (error) {
         console.warn(`[mailing] ${producer.email}:`, error.message);

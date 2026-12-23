@@ -1619,3 +1619,6 @@ body.is-login { background: var(--paper); }
 .mailing-to:first-child { border-top: 0; }
 .mailing-to input { margin-top: 3px; flex: none; width: 16px; height: 16px; accent-color: #101820; }
 .mailing-to:has(input:disabled) { opacity: .55; cursor: default; }
+[data-mailing] .check, .sig-form .check { display: inline-flex; gap: 8px; align-items: center; }
+[data-file-list] .request, .sig-form .request { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+[data-file-list]:empty { display: none; }

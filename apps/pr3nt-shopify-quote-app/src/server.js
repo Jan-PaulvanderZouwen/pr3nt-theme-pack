@@ -39,6 +39,7 @@ import { registerProducerInviteRoutes } from './producerinvite.js';
 import { registerProducerViewRoutes } from './producerview.js';
 import { registerPayoutViewRoutes } from './payoutview.js';
 import { registerProducerMailingRoutes } from './producermailing.js';
+import { registerMailSignatureRoutes } from './mailsignature.js';
 import { startProducerMail } from './producermail.js';
 import { registerPackageRoutes } from './packageroutes.js';
 import { registerLabelRoutes } from './labels.js';
@@ -376,6 +377,7 @@ if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'cla
   registerProducerViewRoutes(app);
   registerPayoutViewRoutes(app);
   registerProducerMailingRoutes(app);
+  registerMailSignatureRoutes(app);
   registerWorkViewRoutes(app);
 }
 
