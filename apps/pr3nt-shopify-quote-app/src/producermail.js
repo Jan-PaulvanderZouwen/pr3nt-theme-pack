@@ -85,7 +85,7 @@ export async function notifyProducerAccepted(username, quote) {
     intro: `Top, ${e(firstName(account.name) || 'daar')}! Je hebt deze order geaccepteerd. Niemand anders kan hem nu nog pakken.`,
     rows: [[orderSummary(quote), euroText(fee.total), fee.ship ? `${euroText(fee.print)} printen + ${euroText(fee.ship)} verzenden` : 'printen'], ['Order', quote.id]],
     button: { href: orderLink(quote), text: 'Bestanden en details' },
-    after: 'Meld de order klaar zodra hij geprint is. Pr3nt maakt dan het verzendlabel en je krijgt een mail als het klaarstaat.',
+    after: 'Meld de order klaar zodra hij geprint is. Daarna maak je in de app zelf het verzendlabel; Pr3nt betaalt het.',
   });
   return send(addressOf(account), `Geaccepteerd: order ${quote.id}`, html);
 }

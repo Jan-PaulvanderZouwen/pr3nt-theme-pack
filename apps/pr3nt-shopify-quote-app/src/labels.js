@@ -8,7 +8,8 @@ import { e } from './ui/layout.js';
 import { renderAdmin, pageHead, notice, teamOnly, adminOnly } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
 import { readQuotes, writeQuotes } from './admin.js';
-import { isAdmin, isProducer, isWorker, readSettings, updateUsers, fetchLabelPdf, shipmentBarcode, labelFormatOf, deleteShipment, createMyParcelShipmentForQuote, applyShipmentResult, LabelError } from './myparcel.js';
+import { isAdmin, isProducer, isWorker, readSettings, updateUsers, fetchLabelPdf, shipmentBarcode, labelFormatOf, deleteShipment, createMyParcelShipmentForQuote, applyShipmentResult, canCreateShipment, addressKey, LabelError } from './myparcel.js';
+import { needsLabel, makeLabel } from './payoutview.js';
 import { bundlePackage, carrierInfo } from './packages.js';
 import { carrierName } from './carriers.js';
 import { transactionalMailOptions } from './mailutils.js';
@@ -27,7 +28,7 @@ const sameUser = (a, b) => String(a || '').toLowerCase() === String(b || '').toL
 const mayPrint = (user, quote) => isWorker(user) || (isProducer(user) && sameUser(quote.producer, user.username));
 const shipmentIds = (quotes) => [...new Set(quotes.map((quote) => String(quote.myParcelShipmentId || '').replace(/\D/g, '')).filter(Boolean))].sort();
 const cacheFile = (quotes, format) => path.join(labelDir, `${shipmentIds(quotes).join('-')}-${labelFormatOf(format)}.pdf`);
-const accountOf = (settings, user) => (settings.users || []).find((account) => account.username === user?.username) || null;
+const accountOf = (settings, user) => (settings.users || []).find((account) => sameUser(account.username, user?.username)) || null;
 const addressOf = (account) => account?.email || (/@/.test(account?.username || '') ? account.username : '');
 const firstName = (name = '') => String(name || '').trim().split(/\s+/)[0] || '';
 const query = (quotes, format) => `ids=${encodeURIComponent(quotes.map((quote) => quote.id).join(','))}${format ? `&format=${labelFormatOf(format)}` : ''}`;
@@ -38,6 +39,17 @@ async function printable(user, ids) {
   const picked = quotes.filter((quote) => ids.includes(quote.id) && quote.myParcelShipmentId && mayPrint(user, quote));
   const shipments = new Set(picked.map((quote) => quote.myParcelShipmentId));
   return quotes.filter((quote) => shipments.has(quote.myParcelShipmentId) && !quote.archivedAt && mayPrint(user, quote));
+}
+
+// Nog geen label: orders die klaar zijn (Print is klaar), waar de klant verzending betaalde en die van deze gebruiker zijn.
+// Andere klare orders van dezelfde producent naar hetzelfde adres gaan mee in hetzelfde pakket.
+async function labelToMake(user, ids) {
+  const quotes = await readQuotes();
+  const ready = (quote) => quote.status === 'ready_to_ship' && needsLabel(quote) && mayPrint(user, quote);
+  const picked = quotes.filter((quote) => ids.includes(quote.id) && ready(quote));
+  if (!picked.length) return [];
+  const first = picked[0];
+  return quotes.filter((quote) => ready(quote) && sameUser(quote.producer, first.producer) && addressKey(quote) === addressKey(first));
 }
 
 // Haal het label (uit de bewaarde PDF of vers van MyParcel) en bewaar de barcode voor de track & trace.
@@ -143,13 +155,17 @@ async function page(user, title, body) {
   return renderAdmin({ title, user, active: isAdmin(user) ? 'ship' : 'work', context, body });
 }
 
-function confirmBody(quotes, settings, user) {
+function confirmBody(quotes, settings, user, fresh = false) {
   const account = accountOf(settings, user);
+  if (fresh) {
+    const check = canCreateShipment(quotes[0]);
+    if (!check.ok) return `${pageHead({ eyebrow: 'Verzendlabel', title: 'Label lukt nog niet', text: isAdmin(user) ? e(check.reason) : `${e(check.reason)} Stuur Pr3nt even een bericht bij de order, dan lossen wij dat op.` })}<p><a class="btn" href="${isProducer(user) ? `/admin/work/orders/${encodeURIComponent(quotes[0].id)}` : '/admin/verzenden'}">Terug</a></p>`;
+  }
   const selected = labelFormatOf(account?.labelFormat || 'A6');
-  const again = quotes.some((quote) => quote.myParcelPrintedAt || quote.myParcelBarcode);
+  const again = !fresh && quotes.some((quote) => quote.myParcelPrintedAt || quote.myParcelBarcode);
   const mail = isProducer(user) && addressOf(account) ? ` We sturen het label ook naar <strong>${e(addressOf(account))}</strong>.` : '';
-  const head = pageHead({ eyebrow: 'Verzendlabel', title: shipmentIds(quotes).length > 1 ? `${shipmentIds(quotes).length} labels maken` : quotes.length > 1 ? `${quotes.length} orders, één label` : 'Label maken', text: again ? 'Dit label is al eerder gemaakt. Opnieuw downloaden kost niets extra.' : 'Kies het formaat en bevestig. Daarna kun je het label downloaden.' });
-  const form = `<form method="post" action="/admin/labels/maken" class="form" style="display:grid;gap:16px">${quotes.map((quote) => `<input type="hidden" name="ids" value="${e(quote.id)}">`).join('')}<div><span class="label">Formaat</span>${formatChoice(selected)}</div>${account ? '<label class="check"><input type="checkbox" name="remember" value="on" checked><span>Onthoud dit formaat voor de volgende keer</span></label>' : ''}<div class="btn-row"><button class="btn btn-dark" type="submit">${again ? 'Label downloaden' : 'Bevestigen en label maken'}</button><a class="btn btn-quiet" href="${isProducer(user) ? '/admin/work' : '/admin/verzenden'}">Annuleren</a></div><p class="muted small">${again ? '' : 'Na bevestigen meldt MyParcel het pakket aan bij de vervoerder.'}${mail}</p></form>`;
+  const head = pageHead({ eyebrow: 'Verzendlabel', title: shipmentIds(quotes).length > 1 ? `${shipmentIds(quotes).length} labels maken` : quotes.length > 1 ? `${quotes.length} orders, één label` : 'Label maken', text: again ? 'Dit label is al eerder gemaakt. Opnieuw downloaden kost niets extra.' : (fresh ? `Controleer de order${quotes.length > 1 ? 's' : ''}, kies het formaat en bevestig. Het label is gratis voor jou: Pr3nt betaalt het.${quotes.length > 1 ? ' Deze orders gaan naar hetzelfde adres en krijgen samen één label.' : ''}` : 'Kies het formaat en bevestig. Daarna kun je het label downloaden.') });
+  const form = `<form method="post" action="/admin/labels/maken" class="form" style="display:grid;gap:16px">${quotes.map((quote) => `<input type="hidden" name="ids" value="${e(quote.id)}">`).join('')}<div><span class="label">Formaat</span>${formatChoice(selected)}</div>${account ? '<label class="check"><input type="checkbox" name="remember" value="on" checked><span>Onthoud dit formaat voor de volgende keer</span></label>' : ''}<div class="btn-row"><button class="btn btn-dark" type="submit">${again ? 'Label downloaden' : 'Bevestigen en label maken'}</button><a class="btn btn-quiet" href="${isProducer(user) ? '/admin/work' : '/admin/verzenden'}">Annuleren</a></div><p class="muted small">${again ? '' : (fresh ? 'Maak het label pas als het pakket klaar is om weg te brengen. Na bevestigen wordt het pakket aangemeld bij de vervoerder.' : 'Na bevestigen meldt MyParcel het pakket aan bij de vervoerder.')}${mail}</p></form>`;
   return `${head}<div class="grid-2"><section class="panel"><div class="panel-head"><h2>Bevestigen</h2></div><div class="panel-body">${form}</div></section><section class="panel"><div class="panel-head"><h2>Wat er verstuurd wordt</h2></div><div class="panel-body">${summary(quotes, settings, user)}</div></section></div>`;
 }
 
@@ -188,18 +204,35 @@ export function registerLabelRoutes(app) {
     if (!quotes.length) return res.status(404).send(await page(req.internalUser, 'Label', `${pageHead({ eyebrow: 'Verzendlabel', title: 'Geen label gevonden', text: 'Voor deze order is nog geen zending gemaakt.' })}`));
     return res.send(await page(req.internalUser, 'Label maken', confirmBody(quotes, await readSettings(), req.internalUser)));
   };
-  app.get('/admin/quotes/:id/label', teamOnly, (req, res) => confirm(req, res, [req.params.id]));
-  app.get('/admin/labels', teamOnly, (req, res) => confirm(req, res, idList(req.query.ids)));
+  const confirmOrNew = async (req, res, ids) => {
+    const fresh = (await printable(req.internalUser, ids)).length ? [] : await labelToMake(req.internalUser, ids);
+    if (!fresh.length) return confirm(req, res, ids);
+    return res.send(await page(req.internalUser, 'Label maken', confirmBody(fresh, await readSettings(), req.internalUser, true)));
+  };
+  app.get('/admin/quotes/:id/label', teamOnly, (req, res) => confirmOrNew(req, res, [req.params.id]));
+  app.get('/admin/labels', teamOnly, (req, res) => confirmOrNew(req, res, idList(req.query.ids)));
 
   // Maken: label ophalen, bewaren, mailen naar de producent en de downloadpagina tonen.
   app.post('/admin/labels/maken', teamOnly, async (req, res) => {
     const user = req.internalUser;
-    const quotes = await printable(user, idList(req.body?.ids));
+    let quotes = await printable(user, idList(req.body?.ids));
+    // Nog geen zending? Dan maakt de producent (of het beheer) hem hier zelf aan, zonder tussenkomst van Pr3nt.
+    if (!quotes.length) {
+      const fresh = await labelToMake(user, idList(req.body?.ids));
+      if (fresh.length) {
+        const result = await makeLabel(fresh.map((quote) => quote.id), { notify: false });
+        if (result.error) {
+          console.warn('[label] zending maken mislukt:', String(result.error).slice(0, 200));
+          return res.status(502).send(await page(user, 'Label', errorBody(fresh, user, new LabelError(result.error, /40[13]/.test(result.error) ? 401 : 0))));
+        }
+        quotes = await printable(user, fresh.map((quote) => quote.id));
+      }
+    }
     if (!quotes.length) return res.redirect(isProducer(user) ? '/admin/work' : '/admin/verzenden');
     const format = labelFormatOf(req.body?.format || 'A6');
     const settings = await readSettings();
     const account = accountOf(settings, user);
-    if (account && req.body?.remember === 'on' && account.labelFormat !== format) await updateUsers((users) => users.map((item) => (item.username === user.username ? { ...item, labelFormat: format } : item)));
+    if (account && req.body?.remember === 'on' && account.labelFormat !== format) await updateUsers((users) => users.map((item) => (sameUser(item.username, user.username) ? { ...item, labelFormat: format } : item)));
     let pdf;
     try { pdf = await labelPdf(quotes, format); } catch (error) {
       console.warn('[label] mislukt:', String(error.message).slice(0, 200));

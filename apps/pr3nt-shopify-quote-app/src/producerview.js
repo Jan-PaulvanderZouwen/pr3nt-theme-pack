@@ -57,7 +57,7 @@ function overviewPage({ context, account, balance, user }) {
     kpi('Bij jou in productie', String(making.length), making.length ? `Goed voor ${e(euro(balance.coming))}` : 'Even niks', 1),
     kpi('Nieuwe orders', String(fresh.length), fresh.length ? 'Wie het eerst accepteert, krijgt hem' : account.paused === 'on' ? 'Je staat op pauze' : 'Je krijgt een mail bij een nieuwe', 2),
   ].join('')}</section>`;
-  const stepText = (quote) => (quote.status === 'ready_to_ship' ? (quote.myParcelShipmentId ? '<strong>Label klaar</strong><small>Printen en wegbrengen</small>' : '<strong>Wacht op label</strong><small>Pr3nt maakt het label</small>') : `<strong>Printen</strong><small>${e(hoursText(printHours(quote)))} · ${e(ago(quote.producerAcceptedAt))} geaccepteerd</small>`);
+  const stepText = (quote) => (quote.status === 'ready_to_ship' ? (quote.myParcelShipmentId ? '<strong>Label klaar</strong><small>Printen en wegbrengen</small>' : '<strong>Label maken</strong><small>Print is klaar, maak het label</small>') : `<strong>Printen</strong><small>${e(hoursText(printHours(quote)))} · ${e(ago(quote.producerAcceptedAt))} geaccepteerd</small>`);
   const mine = making.length
     ? making.map((quote) => miniRow(quote, stepText(quote), `<a class="btn" href="${orderHref(quote)}">Open</a>`)).join('')
     : `<div class="panel">${emptyState('Niks in productie', fresh.length ? 'Kijk hiernaast: er wachten nieuwe orders.' : 'Zodra je een order accepteert, staat hij hier.')}</div>`;
