@@ -250,17 +250,6 @@ function navLink([key, href, label, count], active) {
   return `<a href="${href}" class="nav-link nav-${key}"${active === key ? ' aria-current="page"' : ''}><span>${label}</span>${badge}</a>`;
 }
 
-// Live-indicatie per printer: print er nu iets, en tot wanneer.
-function printersNow(printers = []) {
-  if (!printers.length) return '';
-  const rows = printers.map((printer) => {
-    const job = printer.job;
-    const state = job ? `Print tot ${timeOnly(job.scheduledEndAt)}` : printer.next ? `Vrij, volgende ${clockText(printer.next.scheduledStartAt)}` : 'Vrij';
-    return `<li class="${job ? 'is-busy' : ''}"><span class="printer-dot" aria-hidden="true"></span><span><strong>${e(printer.name)}</strong><small>${e(state)}</small></span></li>`;
-  }).join('');
-  return `<section class="side-printers" aria-label="Printers nu"><span class="label">Printers nu</span><ul>${rows}</ul></section>`;
-}
-
 function homeHref(user) {
   return isAdmin(user) ? '/admin' : isProducer(user) ? '/admin/work/overzicht' : '/admin/work';
 }
@@ -278,8 +267,7 @@ function topbar(user, env) {
 
 function sidebar(user, active, env, groups, context = {}) {
   const nav = groups.map(([title, items]) => `${title ? `<span class="label">${title}</span>` : '<span class="nav-gap" aria-hidden="true"></span>'}${items.map((item) => navLink(item, active)).join('')}`).join('');
-  const printers = env === 'production' ? printersNow(context.printers || []) : '';
-  return `<aside class="side offcanvas-lg offcanvas-start" id="admin-menu" tabindex="-1" aria-label="Menu"><div class="offcanvas-header d-lg-none"><strong>${env === 'website' ? 'Website' : 'Menu'}</strong><button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#admin-menu" aria-label="Sluiten"></button></div><div class="side-body"><nav class="side-nav" aria-label="Beheer" data-live-nav>${nav}</nav>${printers}</div></aside>`;
+  return `<aside class="side offcanvas-lg offcanvas-start" id="admin-menu" tabindex="-1" aria-label="Menu"><div class="offcanvas-header d-lg-none"><strong>${env === 'website' ? 'Website' : 'Menu'}</strong><button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#admin-menu" aria-label="Sluiten"></button></div><div class="side-body"><nav class="side-nav" aria-label="Beheer" data-live-nav>${nav}</nav></div></aside>`;
 }
 
 // Onderbalk op de telefoon: de vier belangrijkste plekken plus het volledige menu.

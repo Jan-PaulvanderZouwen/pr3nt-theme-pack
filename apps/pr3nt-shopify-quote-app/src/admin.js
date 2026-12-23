@@ -333,6 +333,8 @@ export function registerAdminRoutes(app) {
     quote.deleteAfter = archiveDeleteDate(now);
     quote.previousStatus = quote.status;
     quote.status = 'archived';
+    // Bewaar de oude portallink: bij terugzetten uit het archief werkt de link van de klant dan weer.
+    if (quote.portalToken && !String(quote.portalToken).startsWith('archived-')) quote.previousPortalToken = quote.portalToken;
     quote.portalToken = `archived-${randomUUID()}`;
     quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
     quote.messages.push({ from: 'pr3nt', text: 'Aanvraag is verwijderd en 30 dagen gearchiveerd.', createdAt: now });
@@ -370,7 +372,7 @@ export function registerAdminRoutes(app) {
     const newMessage = clean(req.body.newMessage, 2000);
     if (newMessage) {
       quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
-      quote.messages.push({ from: 'pr3nt', text: newMessage, createdAt: new Date().toISOString() });
+      quote.messages.push({ from: 'pr3nt', text: newMessage, createdAt: new Date().toISOString(), manual: true });
     }
     let producerChange = null;
     if (typeof req.body.producer === 'string') {

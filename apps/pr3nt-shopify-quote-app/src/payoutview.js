@@ -64,9 +64,9 @@ function shipPage({ context, user, flash = '', warn = '' }) {
   const text = readyRows
     ? `${plural(groups.filter((group) => group.ready.length).length, 'pakket wacht', 'pakketten wachten')} op een label. Producenten maken het label ook zelf zodra de print klaar is; hier kun je het voor ze doen. Orders naar hetzelfde adres gaan samen in één pakket, met één label.`
     : 'Nog niks klaar om te versturen. Zodra een producent een order klaar meldt, maak je hier het label.';
-  const head = pageHead({ eyebrow: 'Werk', title: 'Verzenden', text: e(text), actions: bulk });
+  const head = pageHead({ title: 'Verzenden', text: e(text), actions: bulk });
   const laterList = later.length ? `<details class="reveal"><summary class="btn btn-quiet">Nog in productie (${later.length})</summary><div class="work-group">${later.map(row).join('')}</div></details>` : '';
-  const list = `${readyRows ? `<section class="work-group"><header><h2>Klaar, wacht op een label</h2><span class="lane-count num">${groups.filter((group) => group.ready.length).length}</span></header>${readyRows}</section>` : `<section class="panel">${emptyState('Geen labels te maken', 'Lekker bezig.')}</section>`}${laterList}`;
+  const list = `${readyRows ? `<section class="work-group"><header><h2>Klaar, wacht op een label</h2><span class="lane-count num">${groups.filter((group) => group.ready.length).length}</span></header>${readyRows}</section>` : `<section class="panel">${emptyState('Geen labels te maken')}</section>`}${laterList}`;
   const madePanel = madeRows ? `<section class="panel"><div class="panel-head"><h2>Label gemaakt, nog niet verzonden</h2><span class="muted small">${shipments.size}</span></div><div class="panel-body"><ul class="request-list">${madeRows}</ul><p class="muted small">De producent print het label zelf in zijn omgeving en zet de order daarna op Verzonden.</p></div></section>` : '';
   const body = `${warn ? notice(warn, 'warn') : flash ? notice(flash, 'party') : ''}${head}<div class="work-list">${list}${madePanel}</div>`;
   return renderAdmin({ title: 'Verzenden', user, active: 'ship', context, body });
@@ -143,7 +143,7 @@ function payPage({ context, payouts, user, flash = '', warn = '' }) {
   const history = payouts.payouts.filter((payout) => payout.status === 'paid').sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt)));
   const historyPanel = history.length ? `<section class="panel"><div class="panel-head"><h2>Uitbetaald</h2><a class="btn btn-quiet" href="/admin/uitbetalen/alles.csv">Exporteer alles (CSV)</a></div><div class="panel-body"><ul class="request-list">${history.slice(0, 25).map((payout) => `<li class="request"><span><strong>${e(payout.name)} · ${e(euro(payout.total))}</strong><small>${e(payout.reference)} · ${plural(payout.orders.length, 'order', 'orders')} · betaald ${e(dateText(payout.paidAt))}</small></span><a class="btn btn-quiet" href="/admin/uitbetalen/${encodeURIComponent(payout.id)}.csv">CSV</a></li>`).join('')}</ul></div></section>` : '';
 
-  const head = pageHead({ eyebrow: 'Beheer', title: 'Uitbetalen', text: 'Een order telt mee zodra hij verzonden is. Zet per producent alles wat open staat klaar, maak het over en klik op Betaald.' });
+  const head = pageHead({ title: 'Uitbetalen', text: 'Een order telt mee zodra hij verzonden is. Zet per producent alles wat open staat klaar, maak het over en klik op Betaald.' });
   const body = `${warn ? notice(warn, 'warn') : flash ? notice(flash, 'party') : ''}${head}${kpis}<div class="work-list">${waitingSection}<section class="work-group"><header><h2>Per producent</h2><span class="lane-count num">${balances.length}</span><small>open saldo</small></header>${producerList}</section><div class="grid-2 even">${chargePanel}${historyPanel}</div></div>`;
   return renderAdmin({ title: 'Uitbetalen', user, active: 'payouts', context, body });
 }

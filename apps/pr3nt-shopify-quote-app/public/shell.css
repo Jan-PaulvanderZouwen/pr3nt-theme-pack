@@ -353,3 +353,37 @@ h3 { font-size: 14px; }
 .pay-split.is-short [data-pay-split]{color:#8a4b00}
 .address-step{border:1px dashed #f3c98b;border-radius:10px;padding:10px 12px;margin:0}
 .address-step legend{font-size:.9rem;font-weight:600;float:none;width:auto;padding:0 4px;margin:0}
+
+/* Orders: tabbladen en zoeken op één regel boven de lijst */
+.orders-bar { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding-right: 10px; }
+.orders-bar .tabs { flex: 1; min-width: 0; border-bottom: 0; }
+.orders-bar .search { width: min(280px, 100%); flex: none; }
+.orders-bar .search input { height: 34px; font-size: 13.5px; }
+.archive-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.archive-row a strong { color: var(--ink); }
+.archive-row form { display: inline; }
+@media (max-width: 991.98px) {
+  .orders-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 0 10px 10px; }
+  .orders-bar .search { width: 100%; }
+}
+
+/* Filament per producent (admin) */
+.stock-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; margin-bottom: 14px; }
+.stock-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.stock-table td { padding: 7px 0; border-top: 1px solid var(--line); vertical-align: middle; }
+.stock-table tr:first-child td { border-top: 0; }
+.stock-table td.num { text-align: right; white-space: nowrap; padding-left: 10px; }
+.stock-table .stock-name { display: flex; align-items: center; gap: 8px; }
+.stock-table .stock-name small { color: var(--muted); }
+.stock-bar { display: block; height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; min-width: 60px; }
+.stock-bar i { display: block; height: 100%; width: calc(var(--fill) * 1%); background: var(--c, var(--ink)); border: 1px solid rgba(16,24,32,.15); border-radius: 3px; }
+.stock-table tr.is-low td.num strong { color: #b54708; }
+.stock-filter { width: auto; min-width: 200px; }
+@media (max-width: 991.98px) { .stock-groups { grid-template-columns: minmax(0, 1fr); } }
+.archive-row a { text-decoration: none; }
+.stock-table { table-layout: fixed; }
+.stock-table td:first-child { width: 54%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Vraag bij 'Print is klaar' (filament afhalen) */
+dialog[id^="dlg-done-"] { text-align: left; max-width: 460px; }
+dialog[id^="dlg-done-"] form.panel-body { display: grid; gap: 12px; padding: 14px 16px 16px; }
+dialog[id^="dlg-done-"] p { margin: 0; }

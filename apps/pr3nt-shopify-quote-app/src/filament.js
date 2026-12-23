@@ -149,6 +149,35 @@ export function filamentCheck(quote = {}, username = '', data = { deliveries: []
   return { ok, unknown: false, need, have, label, text };
 }
 
+// Spoel waar een order van geprint wordt: zelfde materiaalfamilie en kleur, met de meeste voorraad.
+export function orderSpool(quote = {}, username = '', data = { deliveries: [], usage: [], requests: [] }) {
+  const me = String(username || '').toLowerCase();
+  if (!me) return null;
+  const family = materialFamily(clean(quote.material, 80));
+  const color = clean(quote.color, 120);
+  const rows = stockRows(data, [], { users: [] }, { username: me, role: 'producer' })
+    .filter((row) => row.deliveredGrams > 0 && (!family || materialFamily(row.type) === family) && (!color || sameColor(row.color, color)));
+  return rows.sort((a, b) => b.availableGrams - a.availableGrams)[0] || null;
+}
+
+// Is het filament van deze order al van de voorraad gehaald?
+export function orderDeducted(quote = {}, data = { usage: [] }) {
+  return data.usage.some((item) => item.orderId === quote.id);
+}
+
+// Na 'Print is klaar': het verbruik van de order van de voorraad van de producent afhalen.
+export async function deductForOrder(quote = {}, username = '', amount = 0, by = '') {
+  const data = await readFilament();
+  const used = grams(amount);
+  if (!used || orderDeducted(quote, data)) return false;
+  const spool = orderSpool(quote, username, data);
+  if (!spool) return false;
+  const original = (key) => [...data.deliveries].map((item) => clean(item[key], 120)).find((text) => text.toLowerCase() === spool[key]) || spool[key];
+  data.usage.unshift({ id: randomUUID(), worker: spool.worker, type: original('type'), color: original('color'), supplier: spool.supplier ? original('supplier') : '', grams: used, orderId: quote.id, createdAt: new Date().toISOString(), createdBy: by || username });
+  await writeFilament(data);
+  return true;
+}
+
 function appCss() { return `:root{--bg:#f4f6f5;--card:#fff;--ink:#101820;--muted:#667085;--line:#e3e8ef;--green:#00d084}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.unified-app{min-height:100vh;display:grid;grid-template-columns:250px 1fr}.unified-side{background:#101820;color:#fff;padding:22px;display:flex;flex-direction:column;gap:22px}.unified-logo{font-size:28px;font-weight:950;letter-spacing:-.07em}.unified-sub,.subtle{font-size:12px;color:#9ca7ad}.unified-nav{display:grid;gap:8px}.unified-nav a{display:flex;align-items:center;justify-content:space-between;color:#d7dde0;text-decoration:none;padding:11px 12px;border-radius:14px;font-weight:850}.unified-nav a.active,.unified-nav a:hover{background:rgba(0,208,132,.13);color:#fff}.access-card{margin-top:auto;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);border-radius:16px;padding:12px}.access-card strong,.access-card span{display:block}.access-card span{color:#cbd5e1;font-size:12px;margin-top:3px}.unified-content{padding:26px;min-width:0}.unified-logout button{width:100%;background:#fff;color:#101820;border:1px solid rgba(255,255,255,.2)}.top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:18px}.eyebrow{color:var(--muted);font-weight:850;text-transform:uppercase;letter-spacing:.08em;font-size:12px}h1{font-size:34px;letter-spacing:-.05em;margin:4px 0 6px}.muted{color:var(--muted)}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:0 10px 30px rgba(16,24,32,.04)}.stat strong{display:block;font-size:28px;letter-spacing:-.04em}table{width:100%;border-collapse:collapse}th,td{padding:13px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.badge{display:inline-flex;border-radius:999px;background:#eef2f7;padding:5px 9px;font-size:12px;font-weight:850}.badge.green{background:#e9fbf2;color:#087443}.badge.orange{background:#fff7ed;color:#9a3412}.button,button{border:0;border-radius:12px;background:#101820;color:#fff;padding:10px 13px;font-weight:850;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:7px}.button.light,button.light{background:#fff;color:#101820;border:1px solid #cbd5e1}select,input,textarea{border:1px solid #cbd5e1;border-radius:12px;padding:9px 10px;font:inherit;background:#fff;width:100%}label span{display:block;font-weight:850;margin-bottom:5px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.small-form{display:grid;gap:10px}.danger{background:#fff1f0;color:#991b1b;border:1px solid #fecaca}@media(max-width:900px){.unified-app{grid-template-columns:1fr}.unified-side{position:static}.unified-nav{grid-template-columns:repeat(2,1fr)}.cards,.grid2,.grid3{grid-template-columns:1fr}.unified-content{padding:16px}table,thead,tbody,tr,td,th{display:block}thead{display:none}td{border-bottom:0}}`; }
 function navItems(user) { return isAdmin(user) ? [['admin', '/admin?classic=1', 'Admin orders'], ['work', '/admin/work', 'Productie'], ['filament', '/admin/filament', 'Filament'], ['users', '/admin/users', 'Gebruikers'], ['options', '/admin/work/options', 'Instellingen'], ['agenda', '/admin/work/agenda', 'Planning'], ['stats', '/admin/work/stats', 'Statistieken']] : [['work', '/admin/work', 'Productie'], ['filament', '/admin/filament', 'Filament'], ['agenda', '/admin/work/agenda', 'Planning']]; }
 function navHtml(active = '', user = null) { const nav = navItems(user); return `<aside class="unified-side"><div><div class="unified-logo">pr3nt</div><div class="unified-sub">${isAdmin(user) ? 'Beheer' : 'Productie'}</div></div><nav class="unified-nav">${nav.map(([key, href, label]) => `<a class="${active === key ? 'active' : ''}" href="${href}">${label}<span>›</span></a>`).join('')}</nav><div class="access-card"><strong>${e(user?.name || user?.username || 'Gebruiker')}</strong><span>${isAdmin(user) ? 'Admin' : 'Medewerker'}</span></div><form class="unified-logout" method="post" action="/admin/logout"><button type="submit">Uitloggen</button></form></aside>`; }
