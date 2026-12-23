@@ -379,7 +379,9 @@ async function runAutoQuoteNow(quoteId, { force = false } = {}) {
   quote.autoQuote = result;
   if (result.packageSize && !quote.packageSizeChosen && !quoteLines(quote).length) quote.packageSize = result.packageSize;
   const canSend = settings.autoSend && result.complete && result.lines.length && !quoteLines(quote).length && !quote.quoteSentAt
-    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(quote.email || '')) && !/overleg/i.test(String(quote.color || '')) && quote.status === 'received';
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(quote.email || '')) && !/overleg/i.test(String(quote.color || '')) && quote.status === 'received'
+    // Alleen verse aanvragen gaan vanzelf de deur uit. Een teruggezette of oudere order (bijv. via 'Opnieuw berekenen') niet.
+    && !quote.recovered && Date.now() - Date.parse(quote.createdAt || 0) < 3 * 86400000;
   if (canSend) {
     quote.quoteLines = result.lines;
     quote.quoteAmount = fmt(quoteSubtotalExVat(quote));

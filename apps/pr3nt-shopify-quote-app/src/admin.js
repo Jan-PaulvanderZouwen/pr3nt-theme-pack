@@ -1,4 +1,4 @@
-import { readFile, writeFile, unlink, mkdir, readdir } from 'node:fs/promises';
+import { readFile, writeFile, unlink, mkdir, readdir, rename, copyFile, stat } from 'node:fs/promises';
 import { validPackageId } from './packages.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,13 +179,48 @@ async function purgeExpiredArchives(quotes) {
   return { quotes: keep, changed };
 }
 
+// Elk uur een kopie van quotes.json in data/backups/, 14 dagen bewaard. Zo is er altijd een recente versie om terug te zetten.
+const backupDir = path.join(dataDir, 'backups');
+const backupKeepDays = 14;
+
+async function backupQuotesFile() {
+  try {
+    const info = await stat(quotesFilePath);
+    if (!info.size) return;
+    const stamp = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
+    const target = path.join(backupDir, `quotes-${stamp}.json`);
+    try { await stat(target); return; } catch { /* nog geen kopie dit uur */ }
+    await mkdir(backupDir, { recursive: true });
+    // Alleen een leesbaar bestand bewaren; een kapotte kopie heeft niemand iets aan.
+    JSON.parse(await readFile(quotesFilePath, 'utf8'));
+    await copyFile(quotesFilePath, target);
+    const old = Date.now() - backupKeepDays * 24 * 3600_000;
+    for (const name of await readdir(backupDir)) {
+      const file = path.join(backupDir, name);
+      if (name.startsWith('quotes-') && (await stat(file)).mtimeMs < old) await unlink(file).catch(() => {});
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('[orders] backup van quotes.json mislukt:', error.message);
+  }
+}
+
 export async function readQuotes() {
   let quotes = [];
+  let raw = null;
   try {
-    quotes = JSON.parse(await readFile(quotesFilePath, 'utf8'));
-    if (!Array.isArray(quotes)) quotes = [];
-  } catch {
-    quotes = [];
+    raw = await readFile(quotesFilePath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (raw !== null) {
+    try {
+      quotes = JSON.parse(raw);
+    } catch (error) {
+      // Nooit doen alsof er geen orders zijn: dan zou de inbox een lege lijst aanvullen en die over alle orders heen schrijven.
+      console.error('[orders] quotes.json is niet leesbaar; er wordt niets opgeslagen tot dit is opgelost:', error.message);
+      throw new Error('Orders konden niet worden gelezen (quotes.json is beschadigd). Zie data/backups/.');
+    }
+    if (!Array.isArray(quotes)) throw new Error('Orders konden niet worden gelezen (quotes.json is geen lijst).');
   }
   const purged = await purgeExpiredArchives(quotes);
   const restored = await restoreFromInbox(purged.quotes);
@@ -195,8 +230,13 @@ export async function readQuotes() {
   return purged.quotes;
 }
 
+// Eerst naar een tijdelijk bestand, dan in één keer omwisselen. Een herstart of volle schijf halverwege laat zo het oude bestand heel.
 export async function writeQuotes(quotes) {
-  await writeFile(quotesFilePath, JSON.stringify(quotes, null, 2));
+  if (!Array.isArray(quotes)) throw new Error('writeQuotes verwacht een lijst.');
+  await backupQuotesFile();
+  const temp = `${quotesFilePath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temp, JSON.stringify(quotes, null, 2));
+  await rename(temp, quotesFilePath);
 }
 
 async function notifyCustomerQuoteSent(quote) {
