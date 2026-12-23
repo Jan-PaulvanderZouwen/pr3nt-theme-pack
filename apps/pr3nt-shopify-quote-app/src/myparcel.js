@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { bundlePackage, myParcelOptions, packagesFromBody, carrierInfo } from './packages.js';
+import { bundlePackage, myParcelOptions, packagesFromBody, carrierInfo, isCarrierId } from './packages.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomUUID, createHmac, randomBytes, scryptSync } from 'node:crypto';
@@ -58,7 +58,7 @@ export async function readSettings() {
   const count = Math.max(1, Math.min(20, Number(saved.printerCount || process.env.PRINTER_COUNT || 2)));
   const existingPrinters = Array.isArray(saved.printers) ? saved.printers : [];
   const printers = Array.from({ length: count }, (_, index) => { const current = existingPrinters[index] || {}; return { id: clean(current.id || `printer-${index + 1}`, 80), name: clean(current.name || `Printer ${index + 1}`, 80) }; });
-  const users = Array.isArray(saved.users) ? saved.users.map((user) => ({ username: clean(user.username, 80), name: clean(user.name || user.username, 120), role: roleOf(user.role), company: clean(user.company || '', 120), email: clean(user.email || '', 160), inviteToken: clean(user.inviteToken || '', 80), inviteExpires: clean(user.inviteExpires || '', 40), source: clean(user.source || '', 40), iban: clean(user.iban || '', 40), accountName: clean(user.accountName || '', 120), notifyNew: user.notifyNew === 'off' ? 'off' : '', paused: user.paused === 'on' ? 'on' : '', stockCheck: user.stockCheck === 'off' ? 'off' : '', materials: clean(user.materials || '', 200), phone: clean(user.phone || '', 40), street: clean(user.street || '', 160), postalCode: clean(user.postalCode || '', 12), city: clean(user.city || '', 80), country: clean(user.country || '', 60), labelFormat: user.labelFormat === 'A4' ? 'A4' : '', passwordHash: clean(user.passwordHash || '', 300) })).filter((user) => user.username) : [];
+  const users = Array.isArray(saved.users) ? saved.users.map((user) => ({ username: clean(user.username, 80), name: clean(user.name || user.username, 120), role: roleOf(user.role), company: clean(user.company || '', 120), email: clean(user.email || '', 160), inviteToken: clean(user.inviteToken || '', 80), inviteExpires: clean(user.inviteExpires || '', 40), source: clean(user.source || '', 40), iban: clean(user.iban || '', 40), accountName: clean(user.accountName || '', 120), notifyNew: user.notifyNew === 'off' ? 'off' : '', paused: user.paused === 'on' ? 'on' : '', stockCheck: user.stockCheck === 'off' ? 'off' : '', materials: clean(user.materials || '', 200), phone: clean(user.phone || '', 40), street: clean(user.street || '', 160), postalCode: clean(user.postalCode || '', 12), city: clean(user.city || '', 80), country: clean(user.country || '', 60), labelFormat: user.labelFormat === 'A4' ? 'A4' : '', carrierPref: isCarrierId(user.carrierPref) ? Number(user.carrierPref) : '', passwordHash: clean(user.passwordHash || '', 300) })).filter((user) => user.username) : [];
   return { ...defaultSettings(), ...saved, printerCount: count, printers, users, calendarToken: saved.calendarToken || process.env.PRINT_CALENDAR_TOKEN || '' };
 }
 
@@ -84,7 +84,7 @@ async function writeSettingsFromBody(body = {}) {
     const password = String(passwords[index] || '');
     const hash = password ? passwordHash(password) : clean(existingHashes[index] || existing.passwordHash || '', 300);
     if (!hash && !existing.inviteToken) return null;
-    const keep = { email: existing.email || '', inviteToken: hash && password ? '' : existing.inviteToken || '', inviteExpires: hash && password ? '' : existing.inviteExpires || '', source: existing.source || '', iban: existing.iban || '', accountName: existing.accountName || '', notifyNew: existing.notifyNew || '', paused: existing.paused || '', stockCheck: existing.stockCheck || '', materials: existing.materials || '', phone: existing.phone || '', street: existing.street || '', postalCode: existing.postalCode || '', city: existing.city || '', country: existing.country || '', labelFormat: existing.labelFormat || '' };
+    const keep = { email: existing.email || '', inviteToken: hash && password ? '' : existing.inviteToken || '', inviteExpires: hash && password ? '' : existing.inviteExpires || '', source: existing.source || '', iban: existing.iban || '', accountName: existing.accountName || '', notifyNew: existing.notifyNew || '', paused: existing.paused || '', stockCheck: existing.stockCheck || '', materials: existing.materials || '', phone: existing.phone || '', street: existing.street || '', postalCode: existing.postalCode || '', city: existing.city || '', country: existing.country || '', labelFormat: existing.labelFormat || '', carrierPref: existing.carrierPref || '' };
     return { username: cleanUsername, name: clean(displayNames[index] || cleanUsername, 120), role: roleOf(roles[index]), company: clean(companies[index] ?? existing.company ?? '', 120), ...keep, passwordHash: hash };
   }).filter(Boolean);
   const next = { ...settings, printerCount: count, printers, calendarToken: token, users, ...packagesFromBody(body, settings) };
@@ -189,16 +189,26 @@ export function needsAutoShipment(quote = {}) {
   return true;
 }
 
-export function shipmentPayload(quote, bundle = [quote], settings = {}) {
+// Welke vervoerder? Een brievenbuspakje blijft altijd PostNL (anders wordt het een duur gewoon pakket).
+// Verder: de keuze bij het maken van het label, dan de voorkeur van de producent (Account), dan de pakketmaat.
+export function carrierFor(bundle = [], settings = {}, chosen = 0) {
+  const size = bundlePackage(bundle, settings);
+  if (size.packageType === 2 && Number(size.carrier) === 1) return 1;
+  const producer = (settings.users || []).find((user) => String(user.username || '').toLowerCase() === String(bundle[0]?.producer || '').toLowerCase());
+  const pick = [chosen, producer?.carrierPref].map(Number).find((id) => isCarrierId(id));
+  return pick || carrierInfo(size.carrier).id;
+}
+
+export function shipmentPayload(quote, bundle = [quote], settings = {}, choice = {}) {
   const address = shippingAddress(quote);
   const recipient = { cc: address.country, person: address.person, company: address.company, street: address.street, number: address.number, number_suffix: address.suffix, postal_code: address.postalCode, city: address.city, email: address.email, phone: address.phone };
   Object.keys(recipient).forEach((key) => { if (!recipient[key]) delete recipient[key]; });
   // Maat per order (Instellingen > Verzendkosten). MYPARCEL_PACKAGE_TYPE in .env overschrijft alles, voor noodgevallen.
   const size = bundlePackage(bundle, settings);
   const forced = Number(process.env.MYPARCEL_PACKAGE_TYPE || 0);
-  const options = forced ? { package_type: forced } : myParcelOptions(size);
+  const options = forced ? { package_type: forced } : myParcelOptions({ ...size, carrier: Number(process.env.MYPARCEL_CARRIER_ID || 0) || carrierFor(bundle, settings, choice.carrier) });
   // Vervoerder per pakketmaat (Instellingen > Verzendkosten), standaard DHL For You. MYPARCEL_CARRIER_ID in .env is alleen nog een noodknop.
-  const carrier = Number(process.env.MYPARCEL_CARRIER_ID || 0) || carrierInfo(size.carrier).id;
+  const carrier = Number(process.env.MYPARCEL_CARRIER_ID || 0) || carrierFor(bundle, settings, choice.carrier);
   const refs = bundle.map((item) => item.webshopOrderId || item.id);
   return { data: { shipments: [{ reference_identifier: clean(bundle.map((item) => item.id).join('+'), 50), recipient, carrier, options: { ...options, label_description: clean(`Pr3nt ${refs.join(' + ')}`, 45) }, physical_properties: { weight: size.weight } }] } };
 }
@@ -242,6 +252,19 @@ export class LabelError extends Error {
   }
 }
 
+// Barcode, status en vervoerder van zendingen. MyParcel-status: 1-2 = nog niet bij de vervoerder,
+// 3-6 = onderweg (gescand door de vervoerder), 7+ = afgeleverd. Geeft een Map van zending-id naar info.
+export async function shipmentInfo(shipmentIds = []) {
+  const ids = [...new Set(shipmentIds.map((id) => String(id || '').replace(/\D/g, '')).filter(Boolean))];
+  const found = new Map();
+  for (let i = 0; i < ids.length; i += 25) {
+    const chunk = ids.slice(i, i + 25);
+    const result = await myParcelFetch(`/shipments/${chunk.join(';')}`, { method: 'GET', headers: { Accept: 'application/json;charset=utf-8' } });
+    (result?.data?.shipments || []).forEach((shipment) => found.set(String(shipment.id ?? (chunk.length === 1 ? chunk[0] : '')), { barcode: clean(shipment.barcode || '', 60), status: Number(shipment.status) || 0, carrier: Number(shipment.carrier_id ?? shipment.carrier) || 0 }));
+  }
+  return found;
+}
+
 export async function shipmentBarcode(shipmentId) {
   if (!shipmentId) return '';
   try {
@@ -280,13 +303,13 @@ export function addressKey(quote = {}) {
 }
 export { shippingAddress };
 
-export async function createMyParcelShipmentForQuote(quote, bundle = [quote]) {
+export async function createMyParcelShipmentForQuote(quote, bundle = [quote], choice = {}) {
   const check = canCreateShipment(quote);
   if (!check.ok) return { skipped: true, reason: check.reason };
   const taken = bundle.find((item) => item.myParcelShipmentId);
   if (taken) return { skipped: true, reason: `Order ${taken.id} heeft al een zending.` };
   if (bundle.some((item) => addressKey(item) !== addressKey(quote))) return { skipped: true, reason: 'Deze orders gaan niet naar hetzelfde adres.' };
-  const payload = shipmentPayload(quote, bundle, await readSettings());
+  const payload = shipmentPayload(quote, bundle, await readSettings(), choice);
   const result = await myParcelFetch('/shipments', { method: 'POST', headers: { 'Content-Type': 'application/vnd.shipment+json;charset=utf-8;version=1.1', Accept: 'application/json;charset=utf-8' }, body: JSON.stringify(payload) });
   const shipmentId = firstShipmentId(result);
   if (!shipmentId) throw new Error(`MyParcel gaf geen zending-id terug: ${JSON.stringify(result).slice(0, 300)}`);
@@ -318,8 +341,8 @@ export function applyShipmentResult(quote, outcome, now = new Date().toISOString
 }
 
 // Bij Verzonden zonder ingevulde track & trace: neem de MyParcel-barcode over.
-export function fillTrackingFromMyParcel(quote = {}) {
-  if (quote.status !== 'shipped' || String(quote.trackingCode || '').trim() || !quote.myParcelBarcode) return false;
+export function fillTrackingFromMyParcel(quote = {}, { anyStatus = false } = {}) {
+  if ((!anyStatus && quote.status !== 'shipped') || String(quote.trackingCode || '').trim() || !quote.myParcelBarcode) return false;
   quote.trackingCode = quote.myParcelBarcode;
   if (!quote.trackingCarrier) quote.trackingCarrier = quote.myParcelCarrier || 'postnl';
   return true;

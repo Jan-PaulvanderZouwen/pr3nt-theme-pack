@@ -41,6 +41,7 @@ import { registerProducerMailingRoutes } from './producermailing.js';
 import { startProducerMail } from './producermail.js';
 import { registerPackageRoutes } from './packageroutes.js';
 import { registerLabelRoutes } from './labels.js';
+import { startTrackingSync } from './tracking.js';
 import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -534,5 +535,6 @@ app.listen(config.port, () => console.log(`pr3nt quote app running on port ${con
 // Betaalde webshoporders van pr3nt.nl naar Orders, herinneringen voor onbetaalde (zie webshopsync.js)
 startWebshopSync();
 startProducerMail();
+startTrackingSync();
 // Offerteherinneringen na 3 en 7 dagen, sluiten na 10 dagen zonder reactie (zie quotereminders.js)
 startQuoteReminders();
