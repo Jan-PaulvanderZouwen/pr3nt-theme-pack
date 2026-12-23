@@ -466,7 +466,7 @@ app.post('/api/quote', upload.any(), async (req, res) => {
     await sendEmails(quote).catch((error) => console.error(`[offerte] mail voor ${quote.id} niet verstuurd:`, error.message));
     // Vinkje "tips en aanbiedingen" in het offerteformulier: op de mailinglijst van pr3nt.nl
     if (clean(req.body.nieuwsbrief, 5) === '1') cmsPost('mailing/subscribers', { email: quote.email, name: quote.name, source: 'offerte' }).catch((error) => console.warn('[nieuwsbrief]', error.message));
-    // Meteen een prijs: het model wordt nu gesliced en bij succes gaat de offerte direct per mail (zie autoquote.js).
+    // Meteen een prijs (max. 35 s, ruim onder de 60 s van nginx): het model wordt nu gesliced en bij succes gaat de offerte direct per mail (zie autoquote.js).
     // price.status: 'ready' (met bedragen en betaallink), 'manual' (Pr3nt kijkt zelf) of 'later' (duurt langer, komt per mail).
     const price = requestType === '3d_file' ? await priceForRequest(quoteId) : { status: 'manual', message: 'We bekijken je aanvraag en mailen je zo snel mogelijk een prijs.' };
     const portalUrl = `${config.baseUrl}/portal/${quote.portalToken}`;
