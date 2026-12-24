@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import { parseMesh, meshStats, estimateFromStats, meshExtensions } from './meshinfo.js';
 import { sliceModel, modelInfo, slicerPath, slicerExtensions } from './slicer.js';
-import { packageOptions, shippingLineFor, validPackageId } from './packages.js';
+import { packageOptions, shippingLineFor, validPackageId, isShippingLine } from './packages.js';
 import { fileVersions } from './orderfiles.js';
 import { money, fmt, quoteLines, quoteSubtotalExVat, quoteTotalInclVat } from './vat.js';
 import { mailFrom, transactionalMailOptions } from './mailutils.js';
@@ -38,6 +38,7 @@ export const autoQuoteDefaults = {
   smallProcessing: '4,95',
   bulkFromGrams: '500',
   bulkDiscount: '0,04',
+  minMargin: '10,00',
   packing: '3,50',
   startMinutes: '5',
   gramFactor: '1,5',
@@ -184,6 +185,20 @@ export async function calculateAutoQuote(quote, settings = {}, shopSettings = {}
     const size = packageOptions(shopSettings).find((item) => item.id === packageSize);
     if (size) lines.push(shippingLineFor(size));
   }
+  // Wat er voor Pr3nt overblijft (excl. btw): het totaal min de verzendregel en de vergoeding voor de producent.
+  // Is dat minder dan de minimale marge, dan gaan de verwerkingskosten omhoog tot de marge er wel is.
+  let margin = null;
+  if (good.length) {
+    const { calculateProductionPrice } = await import('./productionpricing.js');
+    const { shipFee } = await import('./producers.js');
+    const sum = (list) => list.reduce((total, line) => total + money(line.qty || 1) * money(line.unit || 0), 0);
+    const producerOf = () => calculateProductionPrice({ quoteLines: lines.filter((line) => !isShippingLine(line)) }).amount + (lines.some(isShippingLine) ? shipFee() : 0);
+    const left = () => sum(lines) - sum(lines.filter(isShippingLine)) - producerOf();
+    const minimum = money(settings.minMargin);
+    const processing = lines.find((line) => line.label === 'Verwerkingskosten');
+    if (minimum > 0 && processing && left() < minimum) processing.unit = fmt(Math.ceil((money(processing.unit) + (minimum - left())) * 2 - 1e-9) / 2);
+    margin = { producer: Math.round(producerOf() * 100) / 100, pr3nt: Math.round(left() * 100) / 100 };
+  }
   const total = { grams: good.reduce((sum, item) => sum + item.gramsEach * item.qty, 0), hours: Math.round(good.reduce((sum, item) => sum + item.hoursEach * item.qty, 0) * 100) / 100 };
   return {
     at: new Date().toISOString(),
@@ -192,6 +207,7 @@ export async function calculateAutoQuote(quote, settings = {}, shopSettings = {}
     files: results.map(({ grams, minutes, ...rest }) => ({ ...rest, size: rest.size ? rest.size.map((value) => Math.round(value * 10) / 10) : undefined, hoursEach: rest.hoursEach ? Math.round(rest.hoursEach * 100) / 100 : undefined })),
     lines,
     packageSize,
+    margin,
     packageReason: pickup ? 'Klant haalt af' : pkg.reason,
     total,
     // Alleen compleet als elk model te berekenen was; anders altijd eerst zelf kijken.
@@ -419,7 +435,7 @@ function settingsForm(settings, { saved = false, slicer = '' } = {}) {
   return `${saved ? '<div class="notice">Opgeslagen.</div>' : ''}
 <div class="detail-layout"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Prijzen</h2></div><div class="panel-body">
-${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('gramFactor', 'Marge op filament (keer)', 'Bijv. 1,5 = 50% meer gram dan de slicer zegt.')}${field('hourFactor', 'Marge op printuren (keer)', 'Bijv. 2 = twee keer de slicertijd.')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
+${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('minMargin', 'Minimaal voor Pr3nt per order (€, excl. btw)', 'Wat er na verzending en de producentvergoeding over moet blijven voor winst en marketing. Is het minder, dan gaan de verwerkingskosten omhoog.')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('gramFactor', 'Marge op filament (keer)', 'Bijv. 1,5 = 50% meer gram dan de slicer zegt.')}${field('hourFactor', 'Marge op printuren (keer)', 'Bijv. 2 = twee keer de slicertijd.')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
 </div></section>
 <section class="panel"><div class="panel-head"><h2>Mail</h2></div><div class="panel-body">
 <label class="field"><span>Standaardtekst boven de prijs</span><textarea name="intro" rows="7" data-autosize>${escapeHtml(settings.intro)}</textarea><small class="muted">{materiaal}, {kleur}, {levertijd}, {bestanden} en {Ze zijn} worden ingevuld. Per order kun je de tekst nog aanpassen.</small></label>
@@ -461,6 +477,7 @@ export function registerAutoQuoteRoutes(app, { adminOnly, renderAdmin, pageHead,
       smallBelow: amount(body.smallBelow, current.smallBelow),
       bulkFromGrams: amount(body.bulkFromGrams, current.bulkFromGrams),
       bulkDiscount: amount(body.bulkDiscount, current.bulkDiscount),
+      minMargin: String(body.minMargin || '').trim() === '0' ? '0' : amount(body.minMargin, current.minMargin),
       packing: amount(body.packing, current.packing),
       startMinutes: amount(body.startMinutes, current.startMinutes),
       gramFactor: amount(body.gramFactor, current.gramFactor),
@@ -520,7 +537,7 @@ export function autoQuoteSummary(quote, { e = escapeHtml } = {}) {
   const opts = auto.options || {};
   const supportText = { auto: 'support waar nodig', ja: 'met support', nee: 'zonder support' }[opts.supports] || '';
   const settingsText = [`${nl(opts.layerHeight)} mm`, `${nl(opts.infill, 0)}% vulling`, `${opts.walls} wanden`, supportText].filter(Boolean).join(' · ');
-  const pkg = auto.packageReason ? ` · ${e(auto.packageReason)}` : '';
+  const pkg = `${auto.packageReason ? ` · ${e(auto.packageReason)}` : ''}${auto.margin ? ` · producent € ${e(fmt(auto.margin.producer))}, voor Pr3nt € ${e(fmt(auto.margin.pr3nt))} (excl. btw)` : ''}`;
   return `<div class="autoquote" style="border:1px solid var(--bs-border-color,#e5e7eb);border-radius:10px;padding:10px 12px;margin-bottom:12px"><div class="d-flex justify-content-between align-items-start gap-2" style="display:flex;justify-content:space-between;gap:8px"><div><strong>Berekend uit het model</strong><div class="muted small">${e(settingsText)}${pkg}</div></div><button class="btn btn-quiet" type="submit" form="autoquote-again">Opnieuw berekenen</button></div><ul style="margin:8px 0 0;padding-left:18px">${rows}</ul></div>`;
 }
 
