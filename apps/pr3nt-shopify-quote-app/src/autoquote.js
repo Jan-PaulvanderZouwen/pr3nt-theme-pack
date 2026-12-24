@@ -38,7 +38,8 @@ export const autoQuoteDefaults = {
   smallProcessing: '4,95',
   bulkFromGrams: '500',
   bulkDiscount: '0,04',
-  minMargin: '10,00',
+  minMargin: '0',
+  minMarginPct: '40',
   packing: '3,50',
   startMinutes: '5',
   gramFactor: '1,5',
@@ -194,9 +195,12 @@ export async function calculateAutoQuote(quote, settings = {}, shopSettings = {}
     const sum = (list) => list.reduce((total, line) => total + money(line.qty || 1) * money(line.unit || 0), 0);
     const producerOf = () => calculateProductionPrice({ quoteLines: lines.filter((line) => !isShippingLine(line)) }).amount + (lines.some(isShippingLine) ? shipFee() : 0);
     const left = () => sum(lines) - sum(lines.filter(isShippingLine)) - producerOf();
-    const minimum = money(settings.minMargin);
     const processing = lines.find((line) => line.label === 'Verwerkingskosten');
-    if (minimum > 0 && processing && left() < minimum) processing.unit = fmt(Math.ceil((money(processing.unit) + (minimum - left())) * 2 - 1e-9) / 2);
+    // Minimaal een vast bedrag, en minimaal een percentage van de totaalprijs excl. btw (wat erbij komt telt ook mee).
+    const minimum = money(settings.minMargin);
+    const share = Math.min(0.9, Math.max(0, money(settings.minMarginPct) / 100));
+    const needed = Math.max(minimum - left(), share > 0 ? (share * sum(lines) - left()) / (1 - share) : 0);
+    if (processing && needed > 0) processing.unit = fmt(Math.ceil((money(processing.unit) + needed) * 2 - 1e-9) / 2);
     margin = { producer: Math.round(producerOf() * 100) / 100, pr3nt: Math.round(left() * 100) / 100 };
   }
   const total = { grams: good.reduce((sum, item) => sum + item.gramsEach * item.qty, 0), hours: Math.round(good.reduce((sum, item) => sum + item.hoursEach * item.qty, 0) * 100) / 100 };
@@ -435,7 +439,7 @@ function settingsForm(settings, { saved = false, slicer = '' } = {}) {
   return `${saved ? '<div class="notice">Opgeslagen.</div>' : ''}
 <div class="detail-layout"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>Prijzen</h2></div><div class="panel-body">
-${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('minMargin', 'Minimaal voor Pr3nt per order (€, excl. btw)', 'Wat er na verzending en de producentvergoeding over moet blijven voor winst en marketing. Is het minder, dan gaan de verwerkingskosten omhoog.')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('gramFactor', 'Marge op filament (keer)', 'Bijv. 1,5 = 50% meer gram dan de slicer zegt.')}${field('hourFactor', 'Marge op printuren (keer)', 'Bijv. 2 = twee keer de slicertijd.')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
+${field('gramPrice', 'Filament per gram (excl. btw)')}${field('hourPrice', 'Per print-uur (excl. btw)')}${field('processing', 'Verwerkingskosten')}${field('smallProcessing', 'Verwerkingskosten bij een kleine order')}${field('smallBelow', 'Kleine order: filament + printuren onder (€)')}${field('minMarginPct', 'Minimaal voor Pr3nt (% van de prijs excl. btw)', 'Wat er na verzending en de producentvergoeding over moet blijven. Is het minder, dan gaan de verwerkingskosten omhoog.')}${field('minMargin', 'En minimaal per order (€, excl. btw)', 'Laat op 0 staan als het percentage genoeg is.')}${field('bulkFromGrams', 'Bulkkorting vanaf (gram)')}${field('bulkDiscount', 'Bulkkorting per gram (€)', 'Gaat van de gramprijs af, voor de hele order.')}${field('packing', 'Verpakkingskosten')}${field('gramFactor', 'Marge op filament (keer)', 'Bijv. 1,5 = 50% meer gram dan de slicer zegt.')}${field('hourFactor', 'Marge op printuren (keer)', 'Bijv. 2 = twee keer de slicertijd.')}${field('startMinutes', 'Opstarttijd per order (minuten)', 'Kalibreren en opwarmen, komt één keer bij de printuren.')}${field('leadDays', 'Levertijd in dagen')}
 </div></section>
 <section class="panel"><div class="panel-head"><h2>Mail</h2></div><div class="panel-body">
 <label class="field"><span>Standaardtekst boven de prijs</span><textarea name="intro" rows="7" data-autosize>${escapeHtml(settings.intro)}</textarea><small class="muted">{materiaal}, {kleur}, {levertijd}, {bestanden} en {Ze zijn} worden ingevuld. Per order kun je de tekst nog aanpassen.</small></label>
@@ -478,6 +482,7 @@ export function registerAutoQuoteRoutes(app, { adminOnly, renderAdmin, pageHead,
       bulkFromGrams: amount(body.bulkFromGrams, current.bulkFromGrams),
       bulkDiscount: amount(body.bulkDiscount, current.bulkDiscount),
       minMargin: String(body.minMargin || '').trim() === '0' ? '0' : amount(body.minMargin, current.minMargin),
+      minMarginPct: String(body.minMarginPct || '').trim() === '0' ? '0' : amount(body.minMarginPct, current.minMarginPct),
       packing: amount(body.packing, current.packing),
       startMinutes: amount(body.startMinutes, current.startMinutes),
       gramFactor: amount(body.gramFactor, current.gramFactor),
