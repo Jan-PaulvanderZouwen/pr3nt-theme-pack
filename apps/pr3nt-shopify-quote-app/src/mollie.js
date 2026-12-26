@@ -195,10 +195,6 @@ function paymentUrl(quote) {
   return quote?.paymentUrl || quote?.molliePaymentUrl || '';
 }
 
-function isWaitingCustomer(quote) {
-  return quote?.manualStatus === waitingCustomerStatus;
-}
-
 function markWaitingCustomer(quote, now) {
   quote.manualStatus = waitingCustomerStatus;
   quote.waitingCustomerAt = quote.waitingCustomerAt || now;
@@ -221,20 +217,6 @@ function resetQuoteMailForManualLink(quote, manualUrl, now) {
   quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
   quote.messages.push({ from: 'pr3nt', text: 'Handmatige betaallink ingesteld. De offertemail kan opnieuw worden verstuurd.', createdAt: now });
   return true;
-}
-
-function adminPaymentInfoHtml(quote) {
-  const url = paymentUrl(quote);
-  const summary = quoteVatSummary(quote);
-  const link = url ? `<strong><a href="${e(url)}" target="_blank" rel="noopener">Open huidige betaallink</a></strong>` : '<strong>Automatisch via Mollie</strong>';
-  const note = url ? `De huidige link wordt gebruikt in de mail en het portaal. Te betalen bedrag: € ${e(summary.totalInclVat.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))} incl. btw.` : 'Laat dit leeg voor automatisch aanmaken via Mollie.';
-  return `<div class="info-card"><small>Betaallink</small>${link}<span class="muted">${note}</span><details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;color:#6d7175;font-weight:750">Handmatige betaallink gebruiken</summary><label style="display:block;margin-top:10px"><span style="font-size:13px;color:#6d7175">Eigen betaallink / overschrijven</span><input name="paymentUrl" value="${e(quote?.paymentUrl || '')}" placeholder="https://..." autocomplete="off"></label><span class="muted" style="display:block;margin-top:6px;font-size:12px">Alleen invullen als je bewust een eigen betaallink wilt meesturen. Deze link krijgt voorrang op de automatische Mollie-link.</span></details></div>`;
-}
-
-function customerInvoiceButtonHtml(quote) {
-  if (!quote?.paidAt && quote?.status !== 'paid') return '';
-  const token = encodeURIComponent(quote.portalToken || quote.id);
-  return `<section class="tracking-card" id="invoice"><div class="tracking-icon">🧾</div><div><span class="eyebrow">Administratie</span><h2>Factuur nodig?</h2><p class="muted">Je betaling is ontvangen. Open hieronder je compacte factuur met btw-specificatie. Vanuit daar kun je hem printen of opslaan als pdf.</p><a class="btn btn-dark" href="/portal/${token}/invoice" target="_blank" rel="noopener">Factuur bekijken</a></div></section>`;
 }
 
 function invoiceNumberForQuote(quote, allQuotes, now = new Date()) {
@@ -306,36 +288,6 @@ function invoiceHtml(quote) {
   </style></head><body><main class="invoice-page"><section class="invoice-head"><div><div class="brand">pr3nt.nl</div><h1 class="invoice-title">Factuur</h1><div>${invoiceCompanyHtml()}</div></div><table class="meta-table"><tbody>${invoiceMetaHtml(quote, invoiceNumber, invoiceDate, paidDate)}</tbody></table></section><section class="address-grid"><div class="address-box"><span class="label">Factuur aan</span>${customerAddressHtml(quote)}</div><div class="address-box"><span class="label">Levering / project</span>3D-print aanvraag<br>Materiaal: ${e(quote.material || '-')}<br>Kleur: ${e(quote.color || '-')}<br>Status: betaald</div></section><table class="lines"><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Prijs excl. btw</th><th>Totaal excl. btw</th></tr></thead><tbody>${rows}</tbody></table><section class="totals"><div class="totals-row"><span>Subtotaal excl. btw</span><strong>€ ${fmt(summary.subtotalExVat)}</strong></div><div class="totals-row"><span>BTW ${e(Math.round((summary.rate || 0.21) * 100))}%</span><strong>€ ${fmt(summary.vatAmount)}</strong></div><div class="totals-row total"><span>Totaal incl. btw</span><strong>€ ${fmt(summary.totalInclVat)}</strong></div></section><div class="payment-note">Betaling ontvangen via Mollie${quote.molliePaymentId ? ` · betalingsreferentie ${e(quote.molliePaymentId)}` : ''}. Deze factuur is gegenereerd vanuit het klantportaal van pr3nt.nl.</div></main><footer class="footer"><span>${e(process.env.INVOICE_COMPANY_NAME || 'pr3nt.nl')}</span><span>${process.env.INVOICE_KVK ? `KvK ${e(process.env.INVOICE_KVK)}` : ''}${process.env.INVOICE_VAT_ID ? ` · Btw-id ${e(process.env.INVOICE_VAT_ID)}` : ''}</span><span>${e(process.env.INVOICE_EMAIL || 'info@pr3nt.nl')}</span></footer><div class="actions"><button class="button" onclick="window.print()">Printen / opslaan als PDF</button></div></body></html>`;
 }
 
-function replaceStatusOption(html, quote) {
-  const waiting = isWaitingCustomer(quote);
-  const quoteSentSelected = quote.status === 'quote_sent' && !waiting ? 'selected' : '';
-  const waitingSelected = waiting ? 'selected' : '';
-  return html.replace(
-    /<option value="quote_sent"[^>]*>Offerte verstuurd<\/option><option value="accepted"[^>]*>Offerte akkoord<\/option>/,
-    `<option value="quote_sent" ${quoteSentSelected}>Offerte verstuurd</option><option value="${waitingCustomerStatus}" ${waitingSelected}>${waitingCustomerLabel}</option>`
-  );
-}
-
-function decorateAdminHtml(html, quote) {
-  let output = html.replace(/<label><span>Shopify betaallink<\/span><input name="paymentUrl" value="[^"]*"><\/label>/, adminPaymentInfoHtml(quote));
-  output = replaceStatusOption(output, quote);
-  if (isWaitingCustomer(quote)) output = output.replace(/<span class="badge">Offerte verstuurd<\/span>/, `<span class="badge">${waitingCustomerLabel}</span>`);
-  return output.replace(/Offerte akkoord/g, waitingCustomerLabel).replace(/Prijsopgaaf akkoord/g, waitingCustomerLabel);
-}
-
-function decoratePortalHtml(html, quote) {
-  let output = html.replace(/Offerte akkoord/g, waitingCustomerLabel).replace(/Prijsopgaaf akkoord/g, waitingCustomerLabel);
-  const invoiceButton = customerInvoiceButtonHtml(quote);
-  if (invoiceButton && !output.includes('id="invoice"')) {
-    output = output.includes('</main>') ? output.replace(/(<\/main>)/, `${invoiceButton}$1`) : `${output}${invoiceButton}`;
-  }
-  if (!isWaitingCustomer(quote)) return output;
-  return output
-    .replace(/<h1>Offerte staat klaar<\/h1>/, '<h1>In afwachting van reactie</h1>')
-    .replace(/Bekijk de regels en geef akkoord als alles klopt\./g, 'We wachten nog op je reactie voordat we verder kunnen.')
-    .replace(/<span>Offerte accepteren<\/span>/g, '<span>Reactie gevraagd</span>');
-}
-
 function mollieErrorHtml(error) {
   const detail = e(error?.message || 'Onbekende Mollie-fout.');
   return `<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mollie betaallink niet aangemaakt</title><style>body{margin:0;background:#f6f6f7;color:#202223;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.card{max-width:720px;margin:70px auto;background:#fff;border:1px solid #e1e3e5;border-radius:18px;padding:24px;box-shadow:0 10px 28px rgba(0,0,0,.05)}.button{display:inline-flex;margin-top:18px;border-radius:10px;background:#111827;color:#fff;text-decoration:none;padding:11px 15px;font-weight:800}.error{background:#fff1f0;border:1px solid #fed3d1;color:#9f1f12;border-radius:12px;padding:14px;white-space:pre-wrap}</style></head><body><section class="card"><h1>Mollie-betaallink kon niet worden aangemaakt</h1><p>De offerte is daarom niet opgeslagen als verstuurd en er is geen offertemail naar de klant gestuurd. Zo voorkomen we dat een klant een mail zonder betaallink krijgt.</p><div class="error">${detail}</div><p>Controleer je Mollie API-key, websiteprofiel en of iDEAL/Bancontact actief zijn. Probeer daarna opnieuw op te slaan.</p><a class="button" href="/admin">Terug naar dashboard</a></section></body></html>`;
@@ -382,36 +334,6 @@ export function registerMollieRoutes(app) {
       console.warn('Mollie betaallink kon niet worden geopend:', error.message);
       return res.status(502).send(payErrorHtml(portal));
     }
-  });
-
-  app.use('/admin/quotes/:id', async (req, res, next) => {
-    if (req.method !== 'GET') return next();
-    const originalSend = res.send.bind(res);
-    res.send = (body) => {
-      Promise.resolve().then(async () => {
-        if (typeof body !== 'string') return originalSend(body);
-        const quote = (await readQuotes()).find((item) => item.id === req.params.id && !item.archivedAt);
-        return originalSend(quote ? decorateAdminHtml(body, quote) : body);
-      }).catch(() => originalSend(body));
-      return res;
-    };
-    next();
-  });
-
-  app.use('/portal/:token', async (req, res, next) => {
-    const subPath = req.path.replace(/\/+$/, '') || '/';
-    const isPortalPage = subPath === '/' || subPath === '/account';
-    if (req.method !== 'GET' || !isPortalPage) return next();
-    const originalSend = res.send.bind(res);
-    res.send = (body) => {
-      Promise.resolve().then(async () => {
-        if (typeof body !== 'string') return originalSend(body);
-        const quote = (await readQuotes()).find((item) => !item.archivedAt && (item.portalToken ? item.portalToken === req.params.token : item.id === req.params.token));
-        return originalSend(quote ? decoratePortalHtml(body, quote) : body);
-      }).catch(() => originalSend(body));
-      return res;
-    };
-    next();
   });
 
   app.get('/portal/:token/invoice', async (req, res) => {

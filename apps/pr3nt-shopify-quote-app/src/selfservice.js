@@ -39,12 +39,6 @@ function clean(value = '', max = 3000) {
   return String(value || '').replace(/[<>]/g, '').trim().slice(0, max);
 }
 
-function quoteLines(quote) {
-  if (Array.isArray(quote.quoteLines) && quote.quoteLines.length) return quote.quoteLines;
-  if (quote.quoteAmount) return [{ label: 'Offertebedrag', qty: 1, unit: quote.quoteAmount }];
-  return [];
-}
-
 // Lezen en schrijven via quotesfile.js: veilig bij gelijktijdig schrijven, en nooit een lege lijst bij een kapot bestand.
 const readQuotes = readQuotesFile;
 const writeQuotes = writeQuotesFile;

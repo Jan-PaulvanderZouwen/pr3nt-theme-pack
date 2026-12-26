@@ -2,14 +2,6 @@ import path from 'node:path';
 import { calculateProductionPrice } from './productionpricing.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
-const oldTemplate = `const quoteTemplate=[["Fillament","€0,12 per gram","","0,12"],["Print-uren","€0,35 per uur","","0,35"],["Verwerkingskosten","","1","7,50"],["Verzendkosten","incl. track & trace","1","6,55"],["Verpakkingskosten","","1","3,50"]];`;
-
-const newTemplate = `const quoteTemplate=[["Fillament","€0,12 per gram","","0,12"],["Print-uren","€0,35 per uur","","0,35"],["Verwerkingskosten","","1","7,50"],["Verzendkosten","incl. track & trace","1","7,95"],["Verpakkingskosten","","1","3,50"],["BTW 21%","Wordt automatisch berekend over het subtotaal","",""]];`;
-
-function escapeHtml(value = '') {
-  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
-}
-
 // Leest zowel "12,50", "12.50" als "1.234,56" (zo toont de automatische berekening bedragen).
 function parseAmount(value = '') {
   let text = String(value || '').replace(/[^0-9,.-]/g, '');
@@ -22,37 +14,7 @@ function parseAmount(value = '') {
 const readQuotes = readQuotesFile;
 const writeQuotes = writeQuotesFile;
 
-function productionAmountField(quote = {}) {
-  const value = quote.productionAmount || quote.productionOfferAmount || quote.productionPrice || '';
-  return `<label><span>Productiebedrag</span><input name="productionAmount" value="${escapeHtml(value)}" placeholder="Bijv. 12,50"><small class="muted">Bedrag dat je aan productie biedt. Alleen zichtbaar in beheer en werkportaal.</small></label>`;
-}
-
-function decorateAdminQuotePage(html, quote) {
-  let output = html;
-  if (!output.includes('name="productionAmount"')) {
-    output = output.replace(/<label><span>Interne notitie<\/span><textarea name="internalNote">/, `${productionAmountField(quote)}<label><span>Interne notitie</span><textarea name="internalNote">`);
-  }
-  output = output.replace(oldTemplate, newTemplate);
-  output = output.replace('Start met één regel, of laad de standaard pr3nt-offerte in.', 'Start met één regel, of laad de standaard pr3nt-offerte in. Bedragen zijn excl. btw; 21% btw wordt automatisch apart berekend.');
-  output = output.replace(/Verzendkosten([\s\S]{0,120}?)6,55/g, 'Verzendkosten$17,95');
-  return output;
-}
-
 export function registerQuoteTemplateRoutes(app) {
-  app.use('/admin/quotes/:id', async (req, res, next) => {
-    if (req.method !== 'GET') return next();
-    const originalSend = res.send.bind(res);
-    res.send = (body) => {
-      Promise.resolve().then(async () => {
-        if (typeof body !== 'string') return originalSend(body);
-        const quotes = await readQuotes();
-        const quote = quotes.find((item) => item.id === req.params.id && !item.archivedAt) || {};
-        return originalSend(decorateAdminQuotePage(body, quote));
-      }).catch(() => originalSend(body));
-      return res;
-    };
-    return next();
-  });
 
   app.use('/admin/quotes/:id', async (req, _res, next) => {
     if (req.method !== 'POST') return next();
@@ -86,18 +48,4 @@ export function registerQuoteTemplateRoutes(app) {
     return next();
   });
 
-  app.use('/admin', (req, res, next) => {
-    if (req.method !== 'GET') return next();
-    const originalSend = res.send.bind(res);
-    res.send = (body) => {
-      if (typeof body === 'string') {
-        let output = body.replace(oldTemplate, newTemplate);
-        output = output.replace('Start met één regel, of laad de standaard pr3nt-offerte in.', 'Start met één regel, of laad de standaard pr3nt-offerte in. Bedragen zijn excl. btw; 21% btw wordt automatisch apart berekend.');
-        output = output.replace(/Verzendkosten([\s\S]{0,120}?)6,55/g, 'Verzendkosten$17,95');
-        return originalSend(output);
-      }
-      return originalSend(body);
-    };
-    return next();
-  });
 }
