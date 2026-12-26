@@ -4,7 +4,6 @@
 // de order controleert en met Opslaan verstuurt.
 import { readFile, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import { parseMesh, meshStats, estimateFromStats, meshExtensions } from './meshinfo.js';
 import { sliceModel, modelInfo, slicerPath, slicerExtensions } from './slicer.js';
@@ -13,11 +12,8 @@ import { fileVersions } from './orderfiles.js';
 import { money, fmt, quoteLines, quoteSubtotalExVat, quoteTotalInclVat } from './vat.js';
 import { mailFrom, transactionalMailOptions } from './mailutils.js';
 import { withPrintDefaults } from './printoptions.js';
+import { dataDir, uploadDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const settingsFile = path.join(dataDir, 'autoquote.json');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 

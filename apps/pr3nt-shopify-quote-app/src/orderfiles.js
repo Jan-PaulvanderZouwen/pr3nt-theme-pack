@@ -5,11 +5,9 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
+import { uploadDir } from './paths.js';
 
-const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const BATCH_MS = 2 * 60 * 1000;
 
 export function allFiles(quote = {}) {

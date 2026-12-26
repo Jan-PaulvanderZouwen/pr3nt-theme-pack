@@ -2,7 +2,6 @@
 // ook als PDF naar de producent per mail. Een gemaakt label bewaren we, zodat downloaden of opnieuw mailen niets kost.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import { e } from './ui/layout.js';
 import { renderAdmin, pageHead, notice, teamOnly, adminOnly } from './ui/adminshell.js';
@@ -13,9 +12,8 @@ import { needsLabel, makeLabel } from './payoutview.js';
 import { bundlePackage, carrierInfo, dropOffCarriers, isCarrierId } from './packages.js';
 import { carrierName } from './carriers.js';
 import { transactionalMailOptions } from './mailutils.js';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const labelDir = path.join(dataDir, 'labels');
 
 export const labelFormats = [

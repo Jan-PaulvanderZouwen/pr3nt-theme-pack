@@ -4,12 +4,10 @@
 // Filament dat een producent bij Pr3nt koopt, gaat van de eerstvolgende uitbetaling af.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { producerFee } from './producers.js';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const payoutsFile = path.join(dataDir, 'payouts.json');
 
 function money(value) { const number = Number(String(value ?? '0').replace(',', '.')); return Number.isFinite(number) ? number : 0; }

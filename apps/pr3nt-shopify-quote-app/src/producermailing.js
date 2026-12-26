@@ -4,7 +4,6 @@
 import { readFile, writeFile, mkdir, rename, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { readSettings } from './myparcel.js';
@@ -13,9 +12,8 @@ import { e } from './ui/layout.js';
 import { adminOnly, renderAdmin, pageHead, notice, emptyState, ago, plural, displayName } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
 import { readSignature, signatureForMail, signatureHtml, hasSignature } from './mailsignature.js';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const logFile = path.join(dataDir, 'producer-mailings.json');
 const filesDir = path.join(dataDir, 'mailing-files');
 const maxFiles = 5;

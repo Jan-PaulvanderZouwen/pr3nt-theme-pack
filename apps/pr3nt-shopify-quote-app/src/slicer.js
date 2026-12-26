@@ -5,11 +5,10 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { densityOf } from './meshinfo.js';
+import { appRoot } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const profile = path.resolve(__dirname, '..', 'slicer', 'pr3nt-standaard.ini');
+const profile = path.join(appRoot, 'slicer', 'pr3nt-standaard.ini');
 export const slicerExtensions = ['.stl', '.obj', '.3mf', '.step', '.stp'];
 
 function run(command, args, timeout) {

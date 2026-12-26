@@ -10,16 +10,12 @@ import 'dotenv/config';
 import nodemailer from 'nodemailer';
 import { mkdirSync, writeFileSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { appRoot, fromRoot, dataDir, uploadDir } from './paths.js';
 
 export const isTestMode = String(process.env.APP_ENV || '').toLowerCase() === 'test';
 
 const LIVE_ROOT = path.resolve(process.env.LIVE_ROOT || '/var/www/pr3nt/pr3nt-theme-pack');
 const LIVE_PORT = Number(process.env.LIVE_PORT || 3000);
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const mailDir = path.join(dataDir, 'test-mails');
 
 function inside(child, parent) {
@@ -38,7 +34,7 @@ if (isTestMode) {
   if (inside(uploadDir, LIVE_ROOT)) refuse(`UPLOAD_DIR wijst naar de live uploads (${uploadDir}).`);
   for (const [name, fallback] of [['INVOICE_DIR', 'data/invoices'], ['SITE_MEDIA_DIR', 'uploads/site-media'], ['CUSTOM_DESIGN_EXPORT_DIR', ''], ['ICLOUD_CUSTOM_DESIGN_DIR', '']]) {
     const value = process.env[name] || fallback;
-    if (value && inside(path.resolve(appRoot, value), LIVE_ROOT)) refuse(`${name} wijst naar een live map (${path.resolve(appRoot, value)}).`);
+    if (value && inside(fromRoot(value), LIVE_ROOT)) refuse(`${name} wijst naar een live map (${fromRoot(value)}).`);
   }
   if (Number(process.env.PORT || 3000) === LIVE_PORT) refuse(`PORT is ${LIVE_PORT}, de poort van de live app.`);
   if (process.env.MOLLIE_API_KEY && !String(process.env.MOLLIE_API_KEY).startsWith('test_')) {

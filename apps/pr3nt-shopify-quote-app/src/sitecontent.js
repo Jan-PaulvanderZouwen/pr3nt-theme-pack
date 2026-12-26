@@ -3,14 +3,11 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fromRoot, dataDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
 const contentPath = path.join(dataDir, 'site-content.json');
-const mediaDir = path.resolve(appRoot, process.env.SITE_MEDIA_DIR || 'uploads/site-media');
-const seedPath = path.join(__dirname, 'site-content.seed.json');
+const mediaDir = fromRoot(process.env.SITE_MEDIA_DIR || 'uploads/site-media');
+const seedPath = fileURLToPath(new URL('./site-content.seed.json', import.meta.url));
 
 export function humanize(value) {
   return String(value).replace(/[-_]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (char) => char.toUpperCase());

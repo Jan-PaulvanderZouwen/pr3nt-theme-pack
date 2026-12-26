@@ -2,14 +2,12 @@
 // De uitnodiging zelf staat in producerinvite.js. Een mail die niet lukt, houdt nooit het werk tegen: we loggen hem alleen.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import { readSettings } from './myparcel.js';
 import { transactionalMailOptions } from './mailutils.js';
 import { e } from './ui/layout.js';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const stateFile = path.join(dataDir, 'producer-mail.json');
 const baseUrl = () => String(process.env.APP_BASE_URL || 'https://app.pr3nt.nl').replace(/\/$/, '');
 

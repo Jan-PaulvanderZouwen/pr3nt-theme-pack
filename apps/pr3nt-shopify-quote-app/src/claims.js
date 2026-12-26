@@ -5,10 +5,8 @@
 // dan zet readQuotes() hem vanuit de claim terug, zodat een order nooit opnieuw 'nieuw' wordt.
 import { mkdir, open, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const claimsDir = path.join(dataDir, 'claims');
 
 function fileFor(id) {

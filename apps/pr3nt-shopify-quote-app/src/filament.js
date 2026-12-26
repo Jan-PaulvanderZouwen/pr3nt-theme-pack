@@ -1,15 +1,11 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { readJsonFile, writeJsonFile } from './jsonfile.js';
 import { readQuotesFile } from './quotesfile.js';
 import { fetchBambuPrices } from './bambuprices.js';
 import { sessionUser as teamSessionUser, isTeam, isProducer, isAdmin, isWorker } from './myparcel.js';
+import { dataDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
 const filamentFilePath = path.join(dataDir, 'filament.json');
 
 function clean(value = '', max = 300) { return String(value || '').replace(/[<>]/g, '').trim().slice(0, max); }

@@ -3,11 +3,10 @@
 // de nieuwe lijst blijven staan en was het hele bestand onleesbaar (26-12-2026). Daarom gaat alles via jsonfile.js:
 // schrijven één voor één en in één keer omgewisseld, lezen faalt hard als het bestand onleesbaar is.
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { readJsonFile, writeJsonFile } from './jsonfile.js';
+import { dataDir } from './paths.js';
 
-const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const quotesFilePath = path.join(path.resolve(appRoot, process.env.DATA_DIR || 'data'), 'quotes.json');
+export const quotesFilePath = path.join(dataDir, 'quotes.json');
 
 export async function readQuotesFile() {
   const quotes = await readJsonFile(quotesFilePath, []);

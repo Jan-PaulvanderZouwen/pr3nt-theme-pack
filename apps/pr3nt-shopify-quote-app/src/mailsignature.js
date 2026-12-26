@@ -2,14 +2,12 @@
 // en vaste bijlagen die standaard bij elke mailing klaarstaan. Opslag: data/mail-signature.json + data/mail-signature/.
 import { readFile, writeFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import { e } from './ui/layout.js';
 import { adminOnly, renderAdmin, pageHead, notice } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const jsonFile = path.join(dataDir, 'mail-signature.json');
 const filesDir = path.join(dataDir, 'mail-signature');
 const maxFileMb = Math.max(10, Number(process.env.MAILING_MAX_FILE_MB || process.env.MAX_FILE_SIZE_MB || 50) || 50);

@@ -3,11 +3,10 @@
 // eenmalig een willekeurige sleutel in de datamap. Nooit een vaste tekst: die staat in de code en is dus openbaar.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { dataDir } from './paths.js';
 
-const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const secretFile = path.join(path.resolve(appRoot, process.env.DATA_DIR || 'data'), '.session-secret');
+const secretFile = path.join(dataDir, '.session-secret');
 let generated = '';
 
 function storedSecret() {

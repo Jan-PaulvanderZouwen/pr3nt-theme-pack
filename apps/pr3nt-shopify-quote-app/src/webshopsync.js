@@ -6,7 +6,6 @@
 // Statuswijzigingen in Orders (printen, verzonden, geleverd) gaan terug naar de website.
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { get, post, put, raw, cmsReady, siteUrl } from './cms/client.js';
@@ -14,12 +13,8 @@ import { readQuotes, writeQuotes, saveQuoteToInbox } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { mailFrom, transactionalMailOptions } from './mailutils.js';
 import { roundMoney } from './vat.js';
+import { dataDir, uploadDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const statePath = path.join(dataDir, 'webshop-sync.json');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 const vatRate = Number(process.env.PR3NT_VAT_RATE || 0.21);

@@ -9,13 +9,11 @@
 // Uitzetten: QUOTE_REMINDERS=off in .env.
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { readQuotes, writeQuotes, archiveDeleteDate, requireAdmin } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { quoteSubtotalExVat } from './vat.js';
+import { dataDir } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '..', process.env.DATA_DIR || 'data');
 const statePath = path.join(dataDir, 'quote-reminders.json');
 const newRequestUrl = process.env.QUOTE_FORM_URL || 'https://pr3nt.nl';
 

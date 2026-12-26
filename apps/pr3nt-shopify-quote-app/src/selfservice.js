@@ -1,17 +1,13 @@
 import { rename, mkdir } from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
+import { fromRoot, uploadDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
-const invoiceDir = path.resolve(appRoot, process.env.INVOICE_DIR || 'data/invoices');
+const invoiceDir = fromRoot(process.env.INVOICE_DIR || 'data/invoices');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 const allowedExtensions = new Set(['.stl', '.3mf', '.obj', '.step', '.stp']);
 

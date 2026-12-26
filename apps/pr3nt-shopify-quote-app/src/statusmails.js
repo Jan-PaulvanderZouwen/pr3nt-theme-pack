@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import { registerShippingAddressRoutes } from './shippingaddress.js';
 import { exportQuoteDesigns, designExportDir } from './designsync.js';
@@ -8,11 +7,8 @@ import { carrierName, trackingUrl } from './carriers.js';
 import { shippingOf } from './shippingcontext.js';
 import { fmt, money, quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent } from './vat.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
+import { uploadDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 
 const labels = {

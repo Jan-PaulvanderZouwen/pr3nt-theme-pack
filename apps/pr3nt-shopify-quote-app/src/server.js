@@ -12,7 +12,6 @@ import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './admin.js';
 import { manualOrderPage, manualStartStatuses } from './manualorder.js';
 import { adminOnly, renderAdmin, pageHead } from './ui/adminshell.js';
@@ -48,10 +47,7 @@ import { startTrackingSync } from './tracking.js';
 import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
 import { registerAutoQuoteRoutes, priceForRequest } from './autoquote.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
+import { appRoot, dataDir, uploadDir } from './paths.js';
 
 const config = {
   port: Number(process.env.PORT || 3000),
@@ -67,8 +63,8 @@ const config = {
   successUrl: process.env.SUCCESS_URL || 'https://pr3nt.nl/pages/offerte-aanvraag-ontvangen',
   maxFileSizeMb: Number(process.env.MAX_FILE_SIZE_MB || 50),
   maxFiles: Number(process.env.MAX_FILES || 8),
-  uploadDir: path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes'),
-  dataDir: path.resolve(appRoot, process.env.DATA_DIR || 'data'),
+  uploadDir: uploadDir,
+  dataDir: dataDir,
   metaobjectType: process.env.QUOTE_METAOBJECT_TYPE || 'pr3nt_quote_request',
 };
 

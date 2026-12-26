@@ -2,10 +2,9 @@
 // alleen een spoel die daarna (opnieuw) bijna op raakt, geeft weer een melding.
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dataDir } from './paths.js';
 
-const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const seenFile = path.join(path.resolve(appRoot, process.env.DATA_DIR || 'data'), 'filament-seen.json');
+const seenFile = path.join(dataDir, 'filament-seen.json');
 
 export function stockKey(row = {}) {
   return [row.worker, row.type, row.color, row.supplier].map((value) => String(value || '').trim().toLowerCase()).join('|');

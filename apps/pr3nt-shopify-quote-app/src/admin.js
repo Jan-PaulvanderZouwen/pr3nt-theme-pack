@@ -1,7 +1,6 @@
 import { readFile, writeFile, unlink, mkdir, readdir, copyFile, stat } from 'node:fs/promises';
 import { validPackageId } from './packages.js';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { sendPersonalQuoteMail } from './autoquote.js';
 import { carriers } from './carriers.js';
@@ -9,12 +8,8 @@ import { sessionUser, isAdmin, fillTrackingFromMyParcel } from './myparcel.js';
 import { readClaims, applyClaims, setClaim, releaseClaim } from './claims.js';
 import { notifyProducerAssigned, notifyProducerReleased } from './producermail.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
+import { dataDir, uploadDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
 const quotesFilePath = path.join(dataDir, 'quotes.json');
 // Vangnet: elke nieuwe aanvraag/order staat ook los in data/quote-inbox/. Overschrijft een ander onderdeel quotes.json
 // met een oudere lijst (bijv. een opslag in het beheer die tegelijk liep), dan zet readQuotes hem vanzelf terug.

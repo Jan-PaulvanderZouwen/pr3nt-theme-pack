@@ -1,16 +1,12 @@
 import { readJsonFile, writeJsonFile } from './jsonfile.js';
 import { bundlePackage, myParcelOptions, packagesFromBody, carrierInfo, isCarrierId } from './packages.js';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomUUID, createHmac, randomBytes, scryptSync } from 'node:crypto';
 import { sessionSecret } from './sessionsecret.js';
 import { readClaims, applyClaims } from './claims.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
+import { dataDir } from './paths.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
 const settingsFilePath = path.join(dataDir, 'work-settings.json');
 const myParcelApiBase = process.env.MYPARCEL_API_BASE || 'https://api.myparcel.nl';
 const sessionCookie = 'pr3nt_internal_session';
