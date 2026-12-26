@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import { registerShippingAddressRoutes } from './shippingaddress.js';
-import { exportQuoteDesigns } from './designsync.js';
+import { exportQuoteDesigns, designExportDir } from './designsync.js';
 import { sendPersonalQuoteMail } from './autoquote.js';
 import { carrierName, trackingUrl } from './carriers.js';
 import { shippingOf } from './shippingcontext.js';
@@ -147,6 +147,8 @@ function addAcceptanceAudit(quote, req, now) {
 }
 
 function registerDesignExportAfterQuote(app) {
+  // Geen exportmap ingesteld (standaard): dan ook niet na elke aanvraag alle orders inlezen.
+  if (!designExportDir()) return;
   app.use('/api/quote', (req, res, next) => {
     if (req.method !== 'POST') return next();
     res.on('finish', () => {

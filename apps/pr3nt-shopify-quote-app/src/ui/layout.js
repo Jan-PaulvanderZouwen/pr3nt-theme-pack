@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
 // Versie in de URL zodat browsers na een deploy direct de nieuwe opmaak en scripts laden.
 export const assetVersion = (() => {
-  try { return ['app.css', 'shell.css', 'portal.js', 'admin.js'].map((file) => Math.round(statSync(path.join(publicDir, file)).mtimeMs).toString(36)).join(''); } catch { return '1'; }
+  try { return ['app.css', 'shell.css', 'portal.js', 'admin.js', 'cms.js'].map((file) => Math.round(statSync(path.join(publicDir, file)).mtimeMs).toString(36)).join(''); } catch { return '1'; }
 })();
 
 // Bootstrap 5 staat los in public/vendor/bootstrap (geen CDN nodig op de server).

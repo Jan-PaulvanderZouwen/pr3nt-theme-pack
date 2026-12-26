@@ -3,6 +3,7 @@ import { registerTestMode, isTestMode } from './testmode.js';
 import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './printoptions.js';
 import 'dotenv/config';
 import express from 'express';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -95,6 +96,8 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: false }));
 app.use(cors({ origin: config.allowedOrigin, methods: ['POST', 'GET', 'OPTIONS'] }));
+// Pagina's, CSS en scripts gecomprimeerd versturen: scheelt de bezoeker en de server bandbreedte.
+app.use(compression());
 app.use(cookieParser());
 registerTestMode(app, { adminOnly });
 
@@ -364,7 +367,8 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, app: 'pr3nt-shopify-quote-app', testMode: isTestMode, auth: config.shopifyToken ? 'admin-access-token' : 'client-credentials', customersEnabled: config.customersEnabled, metaobjectsEnabled: config.metaobjectsEnabled });
 });
 
-app.use('/assets', express.static(path.join(appRoot, 'public'), { maxAge: '1h' }));
+// Elke link naar /assets heeft een versie (?v=...) die bij elke wijziging verandert, dus de browser mag ze lang bewaren.
+app.use('/assets', express.static(path.join(appRoot, 'public'), { maxAge: '30d', immutable: true }));
 
 // Pagina's (GET) eerst; de routes die daarna komen slaan alleen nog wijzigingen op.
 registerPortalViewRoutes(app);

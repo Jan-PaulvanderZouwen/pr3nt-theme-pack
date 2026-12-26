@@ -16,8 +16,11 @@ function cleanFileName(value, fallback) {
     .trim() || fallback || 'bestand';
 }
 
+// Optioneel: kopieer de modellen van elke nieuwe aanvraag naar een eigen map (CUSTOM_DESIGN_EXPORT_DIR in .env).
+export const designExportDir = () => process.env.CUSTOM_DESIGN_EXPORT_DIR || process.env.ICLOUD_CUSTOM_DESIGN_DIR || '';
+
 export async function exportQuoteDesigns(quote, uploadDir) {
-  const baseDir = process.env.CUSTOM_DESIGN_EXPORT_DIR || process.env.ICLOUD_CUSTOM_DESIGN_DIR || '';
+  const baseDir = designExportDir();
   if (!baseDir || !quote || !Array.isArray(quote.files) || !quote.files.length) return;
 
   const customerDir = path.join(baseDir, cleanName(quote.name || quote.email || quote.id));

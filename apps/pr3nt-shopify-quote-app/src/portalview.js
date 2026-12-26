@@ -1,21 +1,14 @@
 // Klantportaal: één server-side opgebouwde pagina per project.
 // Vervangt de oude opbouw waarin tien middleware-lagen de HTML achteraf aanpasten.
 // De POST-routes (akkoord, berichten, uploads, verzendadres, account) blijven waar ze waren.
-import { readFile } from 'node:fs/promises';
+import { readQuotesFile } from './quotesfile.js';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { assetVersion, e, formatDate, logo, renderShell } from './ui/layout.js';
 import { fmt, money, quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent } from './vat.js';
 import { shippingOf } from './shippingcontext.js';
 import { carrierName, trackingUrl } from './carriers.js';
 import { isPickup } from './myparcel.js';
 import { printOptionRows, hasCustomPrintOptions } from './printoptions.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const quotesFilePath = path.join(dataDir, 'quotes.json');
 
 const statuses = [
   ['received', 'Ontvangen'],
@@ -29,14 +22,7 @@ const statuses = [
   ['delivered', 'Geleverd'],
 ];
 
-async function readQuotes() {
-  try {
-    const quotes = JSON.parse(await readFile(quotesFilePath, 'utf8'));
-    return Array.isArray(quotes) ? quotes : [];
-  } catch {
-    return [];
-  }
-}
+const readQuotes = readQuotesFile;
 
 function findQuote(quotes, token) {
   return quotes.find((quote) => !quote.archivedAt && (quote.portalToken ? quote.portalToken === token : quote.id === token));

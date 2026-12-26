@@ -112,25 +112,10 @@ export async function updateMissingProductionPrices() {
   return changed;
 }
 
+// Na elk opslaan van een order in het beheer: ontbrekende productieprijzen bijwerken (de pagina's doen dit zelf bij het openen).
 export function registerProductionPricingRoutes(app) {
-  app.use((req, res, next) => {
-    const shouldUpdateBeforeRender = req.method === 'GET' && (
-      req.path === '/admin' ||
-      req.path.startsWith('/admin/work')
-    );
-    if (shouldUpdateBeforeRender) {
-      updateMissingProductionPrices().catch((error) => console.warn('Productieprijs automatisch berekenen mislukt:', error.message)).finally(next);
-      return;
-    }
-    next();
-  });
-
-  app.use((req, res, next) => {
-    const shouldUpdateAfterSave = req.method === 'POST' && (
-      req.path.startsWith('/admin/quotes/') ||
-      req.path.startsWith('/admin/work/quotes/')
-    );
-    if (shouldUpdateAfterSave) {
+  app.use('/admin/quotes', (req, res, next) => {
+    if (req.method === 'POST') {
       res.on('finish', () => {
         updateMissingProductionPrices().catch((error) => console.warn('Productieprijs automatisch berekenen mislukt:', error.message));
       });
