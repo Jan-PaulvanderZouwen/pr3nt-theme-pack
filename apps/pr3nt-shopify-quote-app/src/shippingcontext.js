@@ -1,4 +1,3 @@
-import path from 'node:path';
 
 function clean(value = '', max = 240) {
   return String(value || '').replace(/[<>]/g, '').trim().slice(0, max);

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
-import { readSettings } from './myparcel.js';
+import { readSettings } from './accounts.js';
 import { transactionalMailOptions } from './mailutils.js';
 import { e } from './ui/layout.js';
 import { adminOnly, renderAdmin, pageHead, notice, emptyState, ago, plural, displayName } from './ui/adminshell.js';

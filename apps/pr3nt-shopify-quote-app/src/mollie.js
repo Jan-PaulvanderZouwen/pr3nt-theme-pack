@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 import { applyVatFields, quoteTotalInclVat, quoteVatSummary } from './vat.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 

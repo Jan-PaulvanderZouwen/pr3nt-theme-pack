@@ -1,7 +1,8 @@
 // Externe producenten: wie mag welke order zien, wat verdienen ze eraan en wat mogen ze tegen de klant zeggen.
 // De klant ziet altijd alleen Pr3nt: berichten van een producent gaan als Pr3nt het gesprek in.
 import { calculateProductionPrice } from './productionpricing.js';
-import { isAdmin, isWorker, isProducer, chargedShipping, isPickup } from './myparcel.js';
+import { isAdmin, isWorker, isProducer } from './accounts.js';
+import { chargedShipping, isPickup } from './myparcel.js';
 
 function money(value) {
   const number = Number(String(value ?? '0').replace(',', '.'));

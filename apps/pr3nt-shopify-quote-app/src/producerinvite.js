@@ -2,7 +2,7 @@
 // Ze krijgen een mail met een link om zelf een wachtwoord te kiezen en komen daarna direct in Productie.
 import { randomBytes } from 'node:crypto';
 import nodemailer from 'nodemailer';
-import { readSettings, updateUsers, passwordHash, setInternalSession } from './myparcel.js';
+import { readSettings, updateUsers, passwordHash, setInternalSession } from './accounts.js';
 import { transactionalMailOptions } from './mailutils.js';
 import { e, renderDocument, logo } from './ui/layout.js';
 

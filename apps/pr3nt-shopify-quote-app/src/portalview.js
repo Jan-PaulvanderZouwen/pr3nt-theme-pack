@@ -2,7 +2,6 @@
 // Vervangt de oude opbouw waarin tien middleware-lagen de HTML achteraf aanpasten.
 // De POST-routes (akkoord, berichten, uploads, verzendadres, account) blijven waar ze waren.
 import { readQuotesFile } from './quotesfile.js';
-import path from 'node:path';
 import { assetVersion, e, formatDate, logo, renderShell } from './ui/layout.js';
 import { fmt, money, quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent } from './vat.js';
 import { shippingOf } from './shippingcontext.js';

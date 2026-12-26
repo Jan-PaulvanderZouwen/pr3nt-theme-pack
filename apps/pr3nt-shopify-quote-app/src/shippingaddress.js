@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 function clean(value = '', max = 240) {

@@ -347,7 +347,7 @@ async function store() {
 }
 
 async function shopSettings() {
-  const { readSettings } = await import('./myparcel.js');
+  const { readSettings } = await import('./accounts.js');
   return readSettings().catch(() => ({}));
 }
 

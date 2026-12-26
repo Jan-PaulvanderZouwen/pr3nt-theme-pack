@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readJsonFile, writeJsonFile } from './jsonfile.js';
 import { readQuotesFile } from './quotesfile.js';
 import { fetchBambuPrices } from './bambuprices.js';
-import { sessionUser as teamSessionUser, isTeam, isProducer, isAdmin, isWorker } from './myparcel.js';
+import { sessionUser as teamSessionUser, isTeam, isProducer, isAdmin, isWorker } from './accounts.js';
 import { dataDir } from './paths.js';
 
 const filamentFilePath = path.join(dataDir, 'filament.json');

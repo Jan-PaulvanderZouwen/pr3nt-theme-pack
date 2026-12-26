@@ -3,7 +3,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
-import { readSettings } from './myparcel.js';
+import { readSettings } from './accounts.js';
 import { transactionalMailOptions } from './mailutils.js';
 import { e } from './ui/layout.js';
 import { dataDir } from './paths.js';

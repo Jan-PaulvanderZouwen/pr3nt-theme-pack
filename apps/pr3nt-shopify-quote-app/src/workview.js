@@ -5,7 +5,8 @@ import {
   teamOnly, adminOnly, renderAdmin, pageHead, notice, emptyState, dot, swatch, euro, ago, plural, hoursText, initials, displayName, dateFromKey,
 } from './ui/adminshell.js';
 import { adminContext, productionOrders, printHours, isRush, lowStockGrams, statusText } from './ui/orders.js';
-import { isAdmin, isWorker, isProducer, readSettings, chargedShipping, isPickup, fillTrackingFromMyParcel, sessionUser, startImpersonation, stopImpersonation } from './myparcel.js';
+import { isAdmin, isWorker, isProducer, readSettings, sessionUser, startImpersonation, stopImpersonation } from './accounts.js';
+import { chargedShipping, isPickup, fillTrackingFromMyParcel } from './myparcel.js';
 import { readQuotes, writeQuotes } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { sameUser, phaseOf, inProduction, canSee, isMine, producerFee, blockedReason, contactRule, producerConversation, offeredTo } from './producers.js';
@@ -260,7 +261,6 @@ function filamentPage({ context, user, saved, charges = [], flash: flashText = '
   const rows = stockRows(filament, quotes, settings, user);
   const all = [...filament.deliveries, ...filament.usage, ...filament.requests];
   const available = rows.reduce((sum, row) => sum + Math.max(0, row.availableGrams), 0);
-  const low = rows.filter((row) => row.deliveredGrams > 0 && row.availableGrams < lowStockGrams);
   const colors = optionList(filament, 'color');
   const types = optionList(filament, 'type');
   const suppliers = optionList(filament, 'supplier');
@@ -394,7 +394,7 @@ function weekKey(date) {
 }
 
 function statsPage({ context, user }) {
-  const { quotes, settings } = context;
+  const { quotes } = context;
   const all = quotes.filter((quote) => !quote.archivedAt);
   const paidList = all.filter((quote) => quote.paidAt);
   const now = new Date();

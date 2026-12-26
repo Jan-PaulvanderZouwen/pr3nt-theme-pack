@@ -7,7 +7,8 @@ import {
   steps, stepIndex, statusPill, statusText, groups, groupsOf, isRush, isPaid, isAccepted, isWaiting, isSystemMessage, conversation, waitsForReply, lastActivity, needsQuote, needsPlanning, adminContext, statusTone,
 } from './ui/orders.js';
 import { readQuotes, writeQuotes, ensurePortalToken, applyAutomaticStatus, portalUrl, archiveRetentionDays, archiveDeleteDate } from './admin.js';
-import { authenticateUser, setInternalSession, sessionUser, isAdmin, isTeam, isProducer, canCreateShipment, isPickup, chargedShipping } from './myparcel.js';
+import { authenticateUser, setInternalSession, sessionUser, isAdmin, isTeam, isProducer } from './accounts.js';
+import { canCreateShipment, isPickup, chargedShipping } from './myparcel.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
 import { carriers, carrierOf, carrierName, trackingUrl } from './carriers.js';
 import { shippingOf } from './shippingcontext.js';

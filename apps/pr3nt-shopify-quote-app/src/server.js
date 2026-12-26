@@ -16,7 +16,7 @@ import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from '
 import { manualOrderPage, manualStartStatuses } from './manualorder.js';
 import { adminOnly, renderAdmin, pageHead } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
-import { sessionUser, isProducer } from './myparcel.js';
+import { sessionUser, isProducer } from './accounts.js';
 import { isMine, phaseOf } from './producers.js';
 import { registerSiteContentRoutes } from './sitecontent.js';
 import { registerPortalRoutes } from './portal.js';
@@ -25,6 +25,7 @@ import { registerStatusMailRoutes } from './statusmails.js';
 import { registerShippingContextRoutes } from './shippingcontext.js';
 import { registerMollieRoutes } from './mollie.js';
 import { registerMyParcelRoutes } from './myparcel.js';
+import { registerAccountRoutes } from './accounts.js';
 import { registerQuoteTemplateRoutes } from './quotetemplate.js';
 import { registerProductionPricingRoutes } from './productionpricing.js';
 import { registerFilamentRoutes } from './filament.js';
@@ -384,6 +385,7 @@ registerShippingContextRoutes(app);
 registerFilamentRoutes(app);
 registerProductionPricingRoutes(app);
 registerProducerInviteRoutes(app);
+registerAccountRoutes(app);
 registerMyParcelRoutes(app);
 registerMollieRoutes(app);
 

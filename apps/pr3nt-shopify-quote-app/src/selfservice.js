@@ -1,5 +1,4 @@
 import { rename, mkdir } from 'node:fs/promises';
-import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import multer from 'multer';

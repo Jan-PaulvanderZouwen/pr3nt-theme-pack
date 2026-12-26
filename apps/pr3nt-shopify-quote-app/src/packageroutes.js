@@ -1,6 +1,6 @@
 // Zet de verzendregel van een offerte gelijk aan de gekozen pakketmaat, vóórdat de andere opslaan-routes
 // (Mollie-betaallink, offertemail, admin.js) de regels lezen. Zo klopt het bedrag overal meteen.
-import { readSettings } from './myparcel.js';
+import { readSettings } from './accounts.js';
 import { readQuotes } from './admin.js';
 import { applyPackageToBody } from './packages.js';
 

@@ -4,7 +4,7 @@ import { e } from './ui/layout.js';
 import { latestMailingFor, mailingNotice } from './producermailing.js';
 import { teamOnly, renderAdmin, pageHead, notice, emptyState, euro, ago, plural, dot, swatch, hoursText } from './ui/adminshell.js';
 import { adminContext, printHours, isRush } from './ui/orders.js';
-import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './myparcel.js';
+import { isProducer, updateUsers, authenticateUser, passwordHash, setInternalSession } from './accounts.js';
 import { inProduction, phaseOf, offeredTo, producerFee, accountOf, sameUser } from './producers.js';
 import { readFilament, canonicalOption, shopQuote } from './filament.js';
 import { readPayouts, balanceOf, feeLine, isEarned, earnedAt, validIban, normalizeIban, formatIban, requestFilament, availableFor, setChargePayment } from './payouts.js';
