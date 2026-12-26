@@ -1,12 +1,16 @@
+// Klantportaal: alles wat de klant opslaat (gegevens, berichten, bestanden, verzendadres, review, herhaalbestelling).
+// De pagina's zelf staan in portalview.js; akkoord geven op de offerte in orders/statusmails.js.
 import { rename, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { readQuotesFile, writeQuotesFile } from '../data/quotesfile.js';
-import { uploadDir } from '../paths.js';
+import { fromRoot, uploadDir } from '../paths.js';
 
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
+// Oude facturen (pdf) van vóór Mollie; nieuwe facturen zijn de pagina /portal/:token/invoice (payments/mollie.js).
+const invoiceDir = fromRoot(process.env.INVOICE_DIR || 'data/invoices');
 const allowedExtensions = new Set(['.stl', '.3mf', '.obj', '.step', '.stp']);
 
 const upload = multer({
@@ -23,6 +27,7 @@ const upload = multer({
 });
 
 await mkdir(uploadDir, { recursive: true });
+await mkdir(invoiceDir, { recursive: true });
 
 function e(value = '') {
   return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
@@ -63,10 +68,14 @@ async function notifyAdmin(quote, title, message) {
   }
 }
 
-export function registerPortalRoutes(app) {
+function findQuote(quotes, token) {
+  return quotes.find((item) => !item.archivedAt && (item.portalToken ? item.portalToken === token : item.id === token));
+}
+
+export function registerPortalActionRoutes(app) {
   app.post('/portal/:token/account', async (req, res) => {
     const quotes = await readQuotes();
-    const quote = quotes.find((item) => !item.archivedAt && (item.portalToken ? item.portalToken === req.params.token : item.id === req.params.token));
+    const quote = findQuote(quotes, req.params.token);
     if (!quote) return res.status(404).send('Account niet gevonden');
     const oldEmail = String(quote.email || '').toLowerCase();
     const updates = {
@@ -99,7 +108,7 @@ export function registerPortalRoutes(app) {
 
   app.post('/portal/:token/message', async (req, res) => {
     const quotes = await readQuotes();
-    const quote = quotes.find((item) => !item.archivedAt && (item.portalToken ? item.portalToken === req.params.token : item.id === req.params.token));
+    const quote = findQuote(quotes, req.params.token);
     if (!quote) return res.status(404).send('Aanvraag niet gevonden');
     const message = clean(req.body.message, 2000);
     if (message) {
@@ -114,7 +123,7 @@ export function registerPortalRoutes(app) {
 
   app.post('/portal/:token/upload', upload.array('file', Number(process.env.MAX_FILES || 8)), async (req, res) => {
     const quotes = await readQuotes();
-    const quote = quotes.find((item) => !item.archivedAt && (item.portalToken ? item.portalToken === req.params.token : item.id === req.params.token));
+    const quote = findQuote(quotes, req.params.token);
     if (!quote) return res.status(404).send('Aanvraag niet gevonden');
     const files = req.files || [];
     quote.files = Array.isArray(quote.files) ? quote.files : [];
@@ -134,5 +143,89 @@ export function registerPortalRoutes(app) {
     await writeQuotes(quotes);
     await notifyAdmin(quote, 'Nieuwe upload van klant', text);
     res.redirect(`/portal/${encodeURIComponent(req.params.token)}?saved=Bestand%20geüpload`);
+  });
+
+  app.post('/portal/:token/shipping', async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = findQuote(quotes, req.params.token);
+    if (!quote) return res.status(404).send('Aanvraag niet gevonden');
+
+    quote.shipping = {
+      name: clean(req.body.shippingName, 200),
+      company: clean(req.body.shippingCompany, 200),
+      address: clean(req.body.shippingAddress, 240),
+      postalCode: clean(req.body.shippingPostalCode, 40),
+      city: clean(req.body.shippingCity, 120),
+      country: clean(req.body.shippingCountry, 120) || 'Nederland',
+      updatedAt: new Date().toISOString(),
+    };
+    quote.updatedAt = new Date().toISOString();
+    await writeQuotes(quotes);
+    res.redirect(`/portal/${encodeURIComponent(req.params.token)}?saved=Verzendadres%20opgeslagen`);
+  });
+
+  app.post('/portal/:token/review', async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = findQuote(quotes, req.params.token);
+    if (!quote) return res.status(404).send('Aanvraag niet gevonden');
+    const rating = clean(req.body.rating, 10);
+    const review = clean(req.body.review, 1200);
+    quote.review = { rating, review, createdAt: new Date().toISOString() };
+    quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
+    quote.messages.push({ from: 'klant', text: `Review (${rating}/5): ${review || '-'}`, createdAt: new Date().toISOString() });
+    await writeQuotes(quotes);
+    await notifyAdmin(quote, 'Nieuwe review ontvangen', `Score: ${rating}/5. ${review}`);
+    res.redirect(`/portal/${encodeURIComponent(req.params.token)}?saved=Review%20verstuurd`);
+  });
+
+  app.post('/portal/:token/reorder', async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = findQuote(quotes, req.params.token);
+    if (!quote) return res.status(404).send('Aanvraag niet gevonden');
+    const now = new Date().toISOString();
+    const newQuote = { ...quote, id: `quote-${Date.now()}-${randomUUID().slice(0, 8)}`, portalToken: randomUUID(), status: 'received', createdAt: now, updatedAt: now, originalQuoteId: quote.id, quoteLines: [], quoteAmount: '', acceptedAt: '', paidAt: '', quoteSentAt: '', paymentUrl: '', trackingCode: '', invoices: [], messages: [{ from: 'klant', text: `Herhaalbestelling aangevraagd op basis van ${quote.id}.`, createdAt: now }] };
+    delete newQuote.archivedAt;
+    delete newQuote.deleteAfter;
+    quotes.unshift(newQuote);
+    await writeQuotes(quotes);
+    await notifyAdmin(newQuote, 'Herhaalbestelling aangevraagd', `Klant wil project ${quote.id} opnieuw laten printen.`);
+    res.redirect(`/portal/${encodeURIComponent(newQuote.portalToken)}?saved=Herhaalbestelling%20aangemaakt`);
+  });
+
+  app.post('/portal/:token/selfservice-upload', upload.array('file', Number(process.env.MAX_FILES || 8)), async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = findQuote(quotes, req.params.token);
+    if (!quote) return res.status(404).send('Aanvraag niet gevonden');
+    const files = req.files || [];
+    quote.files = Array.isArray(quote.files) ? quote.files : [];
+    const description = clean(req.body.description, 1000);
+    const material = clean(req.body.material, 80);
+    const color = clean(req.body.color, 80);
+    const materialAdvice = clean(req.body.materialAdvice, 120);
+    const uploaded = [];
+    for (const file of files) {
+      const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '-');
+      const storedSafeName = `${Date.now()}-${safeName}`;
+      const storedName = `${quote.id}-${storedSafeName}`;
+      await rename(file.path, path.join(uploadDir, storedName));
+      uploaded.push({ originalName: clean(file.originalname, 200), storedName, url: `${baseUrl}/files/${quote.id}/${encodeURIComponent(storedSafeName)}`, uploadedBy: 'klant', description, material, color, materialAdvice, replaceExisting: true, createdAt: new Date().toISOString() });
+    }
+    quote.files = [...uploaded, ...quote.files];
+    quote.messages = Array.isArray(quote.messages) ? quote.messages : [];
+    const text = `${files.length} vervangend bestand(en) geüpload.${description ? ` Toelichting: ${description}` : ''}${material ? ` Materiaal: ${material}.` : ''}${color ? ` Kleur: ${color}.` : ''}${materialAdvice ? ` Advieskeuze: ${materialAdvice}.` : ''}`;
+    quote.messages.push({ from: 'klant', text, createdAt: new Date().toISOString() });
+    await writeQuotes(quotes);
+    await notifyAdmin(quote, 'Klant heeft bestand vervangen', text);
+    res.redirect(`/portal/${encodeURIComponent(req.params.token)}?saved=Bestand%20vervangen`);
+  });
+
+  app.get('/portal/:token/invoices/:fileName', async (req, res) => {
+    const quotes = await readQuotes();
+    const quote = findQuote(quotes, req.params.token);
+    if (!quote) return res.status(404).send('Factuur niet gevonden');
+    const fileName = req.params.fileName.replace(/[^a-zA-Z0-9._-]/g, '');
+    const allowed = Array.isArray(quote.invoices) && quote.invoices.some((invoice) => String(invoice.url || '').endsWith(`/${fileName}`));
+    if (!allowed) return res.status(404).send('Factuur niet gevonden');
+    res.download(path.join(invoiceDir, fileName));
   });
 }

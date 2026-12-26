@@ -1,5 +1,4 @@
 import nodemailer from 'nodemailer';
-import { registerShippingAddressRoutes } from '../portal/shippingaddress.js';
 import { exportQuoteDesigns, designExportDir } from './designsync.js';
 import { sendPersonalQuoteMail } from '../pricing/autoquote.js';
 import { carrierName, trackingUrl } from '../shipping/carriers.js';
@@ -165,7 +164,6 @@ function registerDesignExportAfterQuote(app) {
 
 export function registerStatusMailRoutes(app) {
   registerDesignExportAfterQuote(app);
-  registerShippingAddressRoutes(app);
 
   app.post('/portal/:token/accept', async (req, res) => {
     const quotes = await readQuotes();

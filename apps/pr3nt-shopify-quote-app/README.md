@@ -13,7 +13,7 @@ alle opmaak staat in `public/`.
 | `data/` | Opslag: `quotes.json` en de andere JSON-bestanden altijd via `jsonfile.js` (veilig schrijven), claims van producenten |
 | `orders/` | Orders: lezen/opslaan (`admin.js`), beheerpagina's (`adminview.js`), eigen order, statusmails, herinneringen, webshop-sync |
 | `pricing/` | Prijzen: automatische offerte, slicer, modelinfo, btw en productievergoeding |
-| `portal/` | Klantportaal: de pagina's (`portalview.js`) en het opslaan van berichten, uploads, adres en account |
+| `portal/` | Klantportaal: de pagina's (`portalview.js`) en alles wat de klant opslaat (`actions.js`) |
 | `production/` | Productiebord, filamentvoorraad en Bambu-prijzen |
 | `producers/` | Externe producenten: overzicht, uitnodigen, mails, mailing, uitbetalen |
 | `shipping/` | MyParcel, labels, vervoerders, pakketmaten, track & trace |

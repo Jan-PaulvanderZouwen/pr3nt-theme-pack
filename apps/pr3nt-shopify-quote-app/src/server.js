@@ -19,8 +19,7 @@ import { adminContext } from './ui/orders.js';
 import { sessionUser, isProducer } from './accounts.js';
 import { isMine, phaseOf } from './producers/producers.js';
 import { registerSiteContentRoutes } from './cms/sitecontent.js';
-import { registerPortalRoutes } from './portal/portal.js';
-import { registerSelfServiceRoutes } from './portal/selfservice.js';
+import { registerPortalActionRoutes } from './portal/actions.js';
 import { registerStatusMailRoutes } from './orders/statusmails.js';
 import { registerShippingContextRoutes } from './orders/shippingcontext.js';
 import { registerMollieRoutes } from './payments/mollie.js';
@@ -398,9 +397,8 @@ registerQuoteTemplateRoutes(app);
 registerAdminRoutes(app);
 registerSiteContentRoutes(app);
 
-// Klantportaal: opslaan van berichten, gegevens, uploads en supportvragen
-registerSelfServiceRoutes(app);
-registerPortalRoutes(app);
+// Klantportaal: opslaan van gegevens, berichten, bestanden, verzendadres en reviews
+registerPortalActionRoutes(app);
 
 app.get('/files/:quoteId/:fileName', async (req, res) => {
   const { quoteId, fileName } = req.params;
