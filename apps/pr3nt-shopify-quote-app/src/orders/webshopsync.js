@@ -14,6 +14,7 @@ import { sendCustomerMail } from './statusmails.js';
 import { mailFrom, transactionalMailOptions } from '../mailutils.js';
 import { roundMoney } from '../pricing/vat.js';
 import { dataDir, uploadDir } from '../paths.js';
+import { writeJsonFile } from '../data/jsonfile.js';
 
 const statePath = path.join(dataDir, 'webshop-sync.json');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
@@ -54,7 +55,7 @@ export async function readSyncState() {
 }
 
 async function writeSyncState(state) {
-  await writeFile(statePath, JSON.stringify(state, null, 2));
+  await writeJsonFile(statePath, state);
 }
 
 // ---------- Van websiteorder naar order in Orders ----------

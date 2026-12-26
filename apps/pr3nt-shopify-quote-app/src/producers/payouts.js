@@ -2,11 +2,11 @@
 // Een order telt als verdiend zodra hij verzonden is. Jij zet per producent een uitbetaling klaar (alles wat open staat),
 // maakt het geld over (los of in één keer met een SEPA-bestand voor je bank) en markeert hem als betaald. De producent krijgt dan een mail.
 // Filament dat een producent bij Pr3nt koopt, gaat van de eerstvolgende uitbetaling af.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { producerFee } from './producers.js';
 import { dataDir } from '../paths.js';
+import { readJsonFile, writeJsonFile } from '../data/jsonfile.js';
 
 const payoutsFile = path.join(dataDir, 'payouts.json');
 
@@ -15,10 +15,9 @@ export function round(value) { return Math.round(money(value) * 100) / 100; }
 function clean(value = '', max = 200) { return String(value || '').replace(/[<>]/g, '').trim().slice(0, max); }
 
 export async function readPayouts() {
-  try {
-    const data = JSON.parse(await readFile(payoutsFile, 'utf8'));
-    return { payouts: Array.isArray(data.payouts) ? data.payouts : [], charges: Array.isArray(data.charges) ? data.charges : [] };
-  } catch { return { payouts: [], charges: [] }; }
+  // Onleesbaar bestand: fout in plaats van een lege lijst, zodat de uitbetaalgeschiedenis nooit wordt overschreven.
+  const data = (await readJsonFile(payoutsFile, {})) || {};
+  return { payouts: Array.isArray(data.payouts) ? data.payouts : [], charges: Array.isArray(data.charges) ? data.charges : [] };
 }
 
 // Alle wijzigingen na elkaar, zodat twee klikken tegelijk elkaar niet overschrijven.
@@ -27,8 +26,7 @@ export function updatePayouts(change) {
   const run = queue.then(async () => {
     const data = await readPayouts();
     const result = await change(data);
-    await mkdir(dataDir, { recursive: true });
-    await writeFile(payoutsFile, JSON.stringify(data, null, 2));
+    await writeJsonFile(payoutsFile, data);
     return result;
   });
   queue = run.catch(() => {});

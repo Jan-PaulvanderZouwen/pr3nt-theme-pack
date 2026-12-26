@@ -2,7 +2,7 @@
 // schatting), kiest de pakketmaat en zet de offerteregels klaar. De offertemail is een gewone, persoonlijke mail.
 // Automatisch versturen staat uit tot het bij Offerteberekening wordt aangezet; dan blijft het een concept dat je bij
 // de order controleert en met Opslaan verstuurt.
-import { readFile, writeFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { parseMesh, meshStats, estimateFromStats, meshExtensions } from './meshinfo.js';
@@ -13,6 +13,7 @@ import { money, fmt, quoteLines, quoteSubtotalExVat, quoteTotalInclVat } from '.
 import { mailFrom, transactionalMailOptions } from '../mailutils.js';
 import { withPrintDefaults } from '../orders/printoptions.js';
 import { dataDir, uploadDir } from '../paths.js';
+import { writeJsonFile } from '../data/jsonfile.js';
 
 const settingsFile = path.join(dataDir, 'autoquote.json');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
@@ -57,7 +58,7 @@ export async function readAutoQuoteSettings() {
 }
 
 async function writeAutoQuoteSettings(settings) {
-  await writeFile(settingsFile, JSON.stringify(settings, null, 2));
+  await writeJsonFile(settingsFile, settings);
 }
 
 // Printopties van de klant (zie printoptions.js); wat de klant niet koos is de pr3nt-standaard.

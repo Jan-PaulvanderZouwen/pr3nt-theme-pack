@@ -1,8 +1,9 @@
 // Welke 'bijna op'-spoelen iemand al heeft gezien. Na een bezoek aan Filament telt de melding in het menu niet meer mee;
 // alleen een spoel die daarna (opnieuw) bijna op raakt, geeft weer een melding.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dataDir } from '../paths.js';
+import { writeJsonFile } from '../data/jsonfile.js';
 
 const seenFile = path.join(dataDir, 'filament-seen.json');
 
@@ -27,5 +28,5 @@ export async function markSeen(username = '', rows = []) {
   const keys = rows.map(stockKey).sort();
   if (JSON.stringify(data[user] || []) === JSON.stringify(keys)) return;
   data[user] = keys;
-  await writeFile(seenFile, JSON.stringify(data, null, 2));
+  await writeJsonFile(seenFile, data);
 }

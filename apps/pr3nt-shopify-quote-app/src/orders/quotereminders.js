@@ -7,12 +7,13 @@
 // Wat er verstuurd is, staat los in data/quote-reminders.json: quotes.json wordt door veel onderdelen herschreven,
 // zo krijgt een klant nooit twee keer dezelfde herinnering.
 // Uitzetten: QUOTE_REMINDERS=off in .env.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readQuotes, writeQuotes, archiveDeleteDate, requireAdmin } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
 import { quoteSubtotalExVat } from '../pricing/vat.js';
 import { dataDir } from '../paths.js';
+import { writeJsonFile } from '../data/jsonfile.js';
 
 const statePath = path.join(dataDir, 'quote-reminders.json');
 const newRequestUrl = process.env.QUOTE_FORM_URL || 'https://pr3nt.nl';
@@ -49,7 +50,7 @@ export async function readReminderState() {
 }
 
 async function writeReminderState(state) {
-  await writeFile(statePath, JSON.stringify(state, null, 2));
+  await writeJsonFile(statePath, state);
 }
 
 // Het dossier van één offerte. Is de offerte opnieuw verstuurd (nieuwe quoteSentAt), dan begint het opnieuw.

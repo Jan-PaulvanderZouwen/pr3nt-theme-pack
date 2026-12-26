@@ -1,12 +1,13 @@
 // E-mails aan producenten: nieuwe orders, geaccepteerd/toegewezen, ingetrokken, label klaar en uitbetaald.
 // De uitnodiging zelf staat in producerinvite.js. Een mail die niet lukt, houdt nooit het werk tegen: we loggen hem alleen.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { readSettings } from '../accounts.js';
 import { transactionalMailOptions } from '../mailutils.js';
 import { e } from '../ui/layout.js';
 import { dataDir } from '../paths.js';
+import { writeJsonFile } from '../data/jsonfile.js';
 
 const stateFile = path.join(dataDir, 'producer-mail.json');
 const baseUrl = () => String(process.env.APP_BASE_URL || 'https://app.pr3nt.nl').replace(/\/$/, '');
@@ -159,7 +160,7 @@ export function maskIban(iban = '') {
 // ---------- Nieuwe orders: periodiek één verzamelmail per producent ----------
 
 async function readState() { try { return JSON.parse(await readFile(stateFile, 'utf8')); } catch { return null; } }
-async function writeState(state) { await mkdir(dataDir, { recursive: true }); await writeFile(stateFile, JSON.stringify(state, null, 2)); }
+async function writeState(state) { await writeJsonFile(stateFile, state); }
 
 let running = false;
 export async function mailNewOrders({ quotes: preloaded } = {}) {

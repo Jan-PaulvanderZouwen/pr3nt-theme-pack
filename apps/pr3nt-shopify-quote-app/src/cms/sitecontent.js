@@ -1,9 +1,10 @@
 // Oude site-inhoud (JSON) en geüploade site-media van vóór het website-CMS. Alleen nog lezen;
 // beheren doe je in het CMS op /admin/website (src/cms/), dat rechtstreeks met pr3nt.nl praat.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromRoot, dataDir } from '../paths.js';
+import { writeJsonFile } from '../data/jsonfile.js';
 
 const contentPath = path.join(dataDir, 'site-content.json');
 const mediaDir = fromRoot(process.env.SITE_MEDIA_DIR || 'uploads/site-media');
@@ -24,7 +25,7 @@ export async function readStore() {
   const pages = Object.fromEntries(Object.entries(seed).map(([key, value]) => [key, { published: value, draft: value, revision: 1, updatedAt: now }]));
   const store = { version: 1, updatedAt: now, pages };
   await mkdir(dataDir, { recursive: true });
-  await writeFile(contentPath, JSON.stringify(store, null, 2));
+  await writeJsonFile(contentPath, store);
   return store;
 }
 
