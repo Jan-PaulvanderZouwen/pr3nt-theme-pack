@@ -5,10 +5,10 @@ import 'dotenv/config';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { calculateAutoQuote, readAutoQuoteSettings } from '../src/autoquote.js';
-import { slicerPath } from '../src/slicer.js';
-import { readSettings } from '../src/myparcel.js';
-import { money, fmt, quoteSubtotalExVat } from '../src/vat.js';
+import { calculateAutoQuote, readAutoQuoteSettings } from '../src/pricing/autoquote.js';
+import { slicerPath } from '../src/pricing/slicer.js';
+import { readSettings } from '../src/accounts.js';
+import { money, fmt, quoteSubtotalExVat } from '../src/pricing/vat.js';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const quotesFile = path.join(path.resolve(appRoot, process.env.DATA_DIR || 'data'), 'quotes.json');

@@ -1,13 +1,15 @@
 // Routes van het website-CMS op /admin/website. Elke actie gaat via de JSON-API van pr3nt.nl (client.js).
 import multer from 'multer';
 import { adminOnly } from '../ui/adminshell.js';
-import { get, post, put, del, raw } from './client.js';
+import { get, post, put, del } from './client.js';
 import { BASE, url, cmsError } from './ui.js';
 import * as v from './views.js';
-import { readQuotes } from '../admin.js';
-import { readSyncState, stopReminders, reminderAfter } from '../webshopsync.js';
-import { readSettings } from '../myparcel.js';
-import { inviteProducer, sendInviteMail, companyFromApplication } from '../producerinvite.js';
+import { readQuotes } from '../orders/admin.js';
+import { readSyncState, stopReminders, reminderAfter } from '../orders/webshopsync.js';
+import { readSettings } from '../accounts.js';
+import { inviteProducer, sendInviteMail, companyFromApplication } from '../producers/producerinvite.js';
+
+const EMPTY_PRODUCT = { name: '', brand: '', sku: '', category_id: '', material: 'PLA', weight: '1 kg', diameter: '1,75 mm', sort: 0, slug: '', price: '', purchase_price: '', summary: '', description: '', highlights: [], colors: [], colors_out: [], in_stock: 1, featured: 0, print_profile: '', print_settings: {}, images: [] };
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 30 } });
 
@@ -90,8 +92,6 @@ function productFromBody(b) {
     in_stock: on(b.in_stock) ? 1 : 0, featured: on(b.featured) ? 1 : 0, print_profile: str(b.print_profile), print_settings: ps,
   };
 }
-
-const EMPTY_PRODUCT = { name: '', brand: '', sku: '', category_id: '', material: 'PLA', weight: '1 kg', diameter: '1,75 mm', sort: 0, slug: '', price: '', purchase_price: '', summary: '', description: '', highlights: [], colors: [], colors_out: [], in_stock: 1, featured: 0, print_profile: '', print_settings: {}, images: [] };
 
 const SETTING_KEY = { bedrijf: 'site', menu: 'menu', homepage: 'usecases', faq: 'faq', inspiratie: 'inspiratie', prijzen: 'pricing' };
 

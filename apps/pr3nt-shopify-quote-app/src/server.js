@@ -1,7 +1,6 @@
-// Moet als eerste: zet in de testomgeving mail en uitgaande verzoeken dicht vóór de rest laadt (zie testmode.js)
-import { registerTestMode, isTestMode } from './testmode.js';
-import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './printoptions.js';
+// Eerst .env inlezen, vóór elke module die instellingen leest.
 import 'dotenv/config';
+import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './orders/printoptions.js';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -9,50 +8,44 @@ import helmet from 'helmet';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './admin.js';
-import { manualOrderPage, manualStartStatuses } from './manualorder.js';
+import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './orders/admin.js';
+import { manualOrderPage, manualStartStatuses } from './orders/manualorder.js';
 import { adminOnly, renderAdmin, pageHead } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
-import { sessionUser, isProducer } from './myparcel.js';
-import { isMine, phaseOf } from './producers.js';
-import { registerSiteContentRoutes } from './sitecontent.js';
-import { registerPortalRoutes } from './portal.js';
-import { registerSelfServiceRoutes } from './selfservice.js';
-import { registerPortalDomFixRoutes } from './portaldomfix.js';
-import { registerStatusMailRoutes } from './statusmails.js';
-import { registerQuoteContextRoutes } from './quotecontext.js';
-import { registerShippingContextRoutes } from './shippingcontext.js';
-import { registerMollieRoutes } from './mollie.js';
-import { registerMyParcelRoutes } from './myparcel.js';
-import { registerQuoteTemplateRoutes } from './quotetemplate.js';
-import { registerProductionPricingRoutes } from './productionpricing.js';
-import { registerFilamentRoutes } from './filament.js';
-import { registerPortalViewRoutes } from './portalview.js';
-import { registerAdminViewRoutes } from './adminview.js';
-import { registerWorkViewRoutes } from './workview.js';
+import { sessionUser, isProducer } from './accounts.js';
+import { isMine, phaseOf } from './producers/producers.js';
+import { registerSiteContentRoutes } from './cms/sitecontent.js';
+import { registerPortalActionRoutes } from './portal/actions.js';
+import { registerStatusMailRoutes } from './orders/statusmails.js';
+import { registerShippingContextRoutes } from './orders/shippingcontext.js';
+import { registerMollieRoutes } from './payments/mollie.js';
+import { registerMyParcelRoutes } from './shipping/myparcel.js';
+import { registerAccountRoutes } from './accounts.js';
+import { registerQuoteTemplateRoutes } from './orders/quotetemplate.js';
+import { registerProductionPricingRoutes } from './pricing/productionpricing.js';
+import { registerFilamentRoutes } from './production/filament.js';
+import { registerPortalViewRoutes } from './portal/portalview.js';
+import { registerAdminViewRoutes } from './orders/adminview.js';
+import { registerWorkViewRoutes } from './production/workview.js';
 import { registerCmsRoutes } from './cms/routes.js';
 import { post as cmsPost } from './cms/client.js';
 import { mailFrom, transactionalMailOptions } from './mailutils.js';
-import { startWebshopSync } from './webshopsync.js';
-import { registerProducerInviteRoutes } from './producerinvite.js';
-import { registerProducerViewRoutes } from './producerview.js';
-import { registerPayoutViewRoutes } from './payoutview.js';
-import { registerProducerMailingRoutes } from './producermailing.js';
-import { registerMailSignatureRoutes } from './mailsignature.js';
-import { startProducerMail } from './producermail.js';
-import { registerPackageRoutes } from './packageroutes.js';
-import { registerLabelRoutes } from './labels.js';
-import { startTrackingSync } from './tracking.js';
-import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
-import { registerAutoQuoteRoutes, priceForRequest } from './autoquote.js';
-import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
+import { startWebshopSync } from './orders/webshopsync.js';
+import { registerProducerInviteRoutes } from './producers/producerinvite.js';
+import { registerProducerViewRoutes } from './producers/producerview.js';
+import { registerPayoutViewRoutes } from './producers/payoutview.js';
+import { registerProducerMailingRoutes } from './producers/producermailing.js';
+import { registerMailSignatureRoutes } from './producers/mailsignature.js';
+import { startProducerMail } from './producers/producermail.js';
+import { registerPackageRoutes } from './orders/packageroutes.js';
+import { registerLabelRoutes } from './shipping/labels.js';
+import { startTrackingSync } from './shipping/tracking.js';
+import { registerQuoteReminderRoutes, startQuoteReminders } from './orders/quotereminders.js';
+import { registerAutoQuoteRoutes, priceForRequest } from './pricing/autoquote.js';
+import { readQuotesFile, writeQuotesFile } from './data/quotesfile.js';
+import { dataDir, uploadDir, publicDir } from './paths.js';
 
 const config = {
   port: Number(process.env.PORT || 3000),
@@ -68,8 +61,8 @@ const config = {
   successUrl: process.env.SUCCESS_URL || 'https://pr3nt.nl/pages/offerte-aanvraag-ontvangen',
   maxFileSizeMb: Number(process.env.MAX_FILE_SIZE_MB || 50),
   maxFiles: Number(process.env.MAX_FILES || 8),
-  uploadDir: path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes'),
-  dataDir: path.resolve(appRoot, process.env.DATA_DIR || 'data'),
+  uploadDir: uploadDir,
+  dataDir: dataDir,
   metaobjectType: process.env.QUOTE_METAOBJECT_TYPE || 'pr3nt_quote_request',
 };
 
@@ -98,7 +91,6 @@ app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: false }));
 app.use(cors({ origin: config.allowedOrigin, methods: ['POST', 'GET', 'OPTIONS'] }));
 app.use(cookieParser());
-registerTestMode(app, { adminOnly });
 
 // Rem op spam en het raden van wachtwoorden: per IP een maximum aantal pogingen per tijdvak (in geheugen).
 // 'trust proxy' = 1, dus req.ip is het adres dat nginx doorgeeft, niet wat de bezoeker zelf meestuurt.
@@ -363,36 +355,31 @@ async function sendEmails(quote) {
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, app: 'pr3nt-shopify-quote-app', testMode: isTestMode, auth: config.shopifyToken ? 'admin-access-token' : 'client-credentials', customersEnabled: config.customersEnabled, metaobjectsEnabled: config.metaobjectsEnabled });
+  res.json({ ok: true, app: 'pr3nt-shopify-quote-app', auth: config.shopifyToken ? 'admin-access-token' : 'client-credentials', customersEnabled: config.customersEnabled, metaobjectsEnabled: config.metaobjectsEnabled });
 });
 
-app.use('/assets', express.static(path.join(appRoot, 'public'), { maxAge: '1h' }));
+// Elke link naar /assets heeft een versie (?v=...) die bij elke wijziging verandert, dus de browser mag ze lang bewaren.
+app.use('/assets', express.static(publicDir, { maxAge: '30d', immutable: true }));
 
-// Nieuw klantportaal. Staat bovenaan zodat de oude HTML-aanpassende middleware deze pagina's niet meer raakt.
-// Terug naar het oude portaal: zet PORTAL_DESIGN=classic in .env en herstart.
-if (process.env.PORTAL_DESIGN !== 'classic') registerPortalViewRoutes(app);
-
-// Nieuw beheer (orders, productie, planning, filament, instellingen, cijfers, website). Alleen de pagina's (GET) en het inloggen;
-// opslaan loopt nog via de bestaande routes hieronder. Terug naar het oude beheer: zet ADMIN_DESIGN=classic in .env en herstart.
-// Website-CMS voor pr3nt.nl op /admin/website (altijd aan, ook in het oude beheer)
+// Pagina's (GET) eerst; de routes die daarna komen slaan alleen nog wijzigingen op.
+registerPortalViewRoutes(app);
+// Website-CMS voor pr3nt.nl op /admin/website
 registerCmsRoutes(app);
-if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'classic') {
-  registerAdminViewRoutes(app);
-  registerProducerViewRoutes(app);
-  registerPayoutViewRoutes(app);
-  registerProducerMailingRoutes(app);
-  registerMailSignatureRoutes(app);
-  registerWorkViewRoutes(app);
-}
+registerAdminViewRoutes(app);
+registerProducerViewRoutes(app);
+registerPayoutViewRoutes(app);
+registerProducerMailingRoutes(app);
+registerMailSignatureRoutes(app);
+registerWorkViewRoutes(app);
 
 registerPackageRoutes(app);
 registerLabelRoutes(app);
 registerQuoteReminderRoutes(app);
-registerQuoteContextRoutes(app);
 registerShippingContextRoutes(app);
 registerFilamentRoutes(app);
 registerProductionPricingRoutes(app);
 registerProducerInviteRoutes(app);
+registerAccountRoutes(app);
 registerMyParcelRoutes(app);
 registerMollieRoutes(app);
 
@@ -405,10 +392,8 @@ registerQuoteTemplateRoutes(app);
 registerAdminRoutes(app);
 registerSiteContentRoutes(app);
 
-// Customer portal routes. Keep the final portal DOM layer before the base portal renderer.
-registerPortalDomFixRoutes(app);
-registerSelfServiceRoutes(app);
-registerPortalRoutes(app);
+// Klantportaal: opslaan van gegevens, berichten, bestanden, verzendadres en reviews
+registerPortalActionRoutes(app);
 
 app.get('/files/:quoteId/:fileName', async (req, res) => {
   const { quoteId, fileName } = req.params;

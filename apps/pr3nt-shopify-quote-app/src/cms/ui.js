@@ -111,11 +111,6 @@ export function seoPanel({ seo = {}, path = '', fallbackTitle = '', fallbackDesc
     <p class="muted small">Leeg laten = de titel en omschrijving van de pagina zelf.</p>`, { cls: 'cms-seo' });
 }
 
-export const seoFromBody = (body, prefix = 'seo_') => ({
-  title: body[`${prefix}title`] ?? '', description: body[`${prefix}description`] ?? '', keyword: body[`${prefix}keyword`] ?? '',
-  image: body[`${prefix}image`] ?? '', canonical: body[`${prefix}canonical`] ?? '', noindex: body[`${prefix}noindex`] === '1',
-});
-
 /** Versies met een knop om terug te zetten. `inForm`: het paneel staat in een ander formulier (geen geneste forms). */
 export function revisionsPanel(revisions = [], { inForm = false } = {}) {
   if (!revisions.length) return panel('Versies', '<p class="muted small">Elke keer dat je opslaat, bewaren we de vorige versie. Je kunt dan altijd terug.</p>');
