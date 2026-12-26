@@ -1,7 +1,6 @@
-// Moet als eerste: zet in de testomgeving mail en uitgaande verzoeken dicht vóór de rest laadt (zie testmode.js)
-import { registerTestMode, isTestMode } from './testmode.js';
-import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './orders/printoptions.js';
+// Eerst .env inlezen, vóór elke module die instellingen leest.
 import 'dotenv/config';
+import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './orders/printoptions.js';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -92,7 +91,6 @@ app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: false }));
 app.use(cors({ origin: config.allowedOrigin, methods: ['POST', 'GET', 'OPTIONS'] }));
 app.use(cookieParser());
-registerTestMode(app, { adminOnly });
 
 // Rem op spam en het raden van wachtwoorden: per IP een maximum aantal pogingen per tijdvak (in geheugen).
 // 'trust proxy' = 1, dus req.ip is het adres dat nginx doorgeeft, niet wat de bezoeker zelf meestuurt.
@@ -357,7 +355,7 @@ async function sendEmails(quote) {
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, app: 'pr3nt-shopify-quote-app', testMode: isTestMode, auth: config.shopifyToken ? 'admin-access-token' : 'client-credentials', customersEnabled: config.customersEnabled, metaobjectsEnabled: config.metaobjectsEnabled });
+  res.json({ ok: true, app: 'pr3nt-shopify-quote-app', auth: config.shopifyToken ? 'admin-access-token' : 'client-credentials', customersEnabled: config.customersEnabled, metaobjectsEnabled: config.metaobjectsEnabled });
 });
 
 // Elke link naar /assets heeft een versie (?v=...) die bij elke wijziging verandert, dus de browser mag ze lang bewaren.

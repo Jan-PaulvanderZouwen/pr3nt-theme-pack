@@ -4,17 +4,6 @@ LIVE_APP=$LIVE_REPO/apps/pr3nt-shopify-quote-app
 LIVE_PM2=pr3nt-quote-app
 LIVE_PORT=${LIVE_PORT:-3000}
 
-TEST_ROOT=${TEST_ROOT:-/var/www/pr3nt-test}
-TEST_REPO=$TEST_ROOT/pr3nt-theme-pack
-TEST_APP=$TEST_REPO/apps/pr3nt-shopify-quote-app
-TEST_DATA=$TEST_ROOT/data
-TEST_UPLOADS=$TEST_ROOT/uploads
-TEST_PM2=pr3nt-quote-app-test
-TEST_PORT=${TEST_PORT:-3010}
-TEST_HOST=test.app.pr3nt.nl
-
-REPO_URL=${REPO_URL:-https://github.com/jan-paulvanderzouwen/pr3nt-theme-pack.git}
-
 stap() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fout() { printf '\n\033[31mFOUT: %s\033[0m\n' "$*" >&2; exit 1; }
 

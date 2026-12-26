@@ -31,7 +31,7 @@ stap "Kopie van de data maken"
 STEMPEL=$(date +%Y%m%d-%H%M%S)
 KOPIE="$LIVE_DATA/backups/voor-update-$STEMPEL.tar.gz"
 mkdir -p "$LIVE_DATA/backups"
-tar -C "$LIVE_DATA" --exclude=./backups --exclude=./test-mails -czf "$KOPIE" .
+tar -C "$LIVE_DATA" --exclude=./backups -czf "$KOPIE" .
 echo "$KOPIE ($VOOR_ORDERS orders)"
 # Alleen de laatste 10 van deze kopieën bewaren
 ls -1t "$LIVE_DATA"/backups/voor-update-*.tar.gz 2>/dev/null | tail -n +11 | xargs -r rm -f
@@ -65,7 +65,6 @@ terugdraaien() {
 stap "App herstarten"
 pm2 restart "$LIVE_PM2" --update-env >/dev/null
 wacht_op_app "$LIVE_PORT" 60 || { pm2 logs "$LIVE_PM2" --lines 40 --nostream || true; terugdraaien "De nieuwe versie start niet."; }
-curl -fsS "http://127.0.0.1:$LIVE_PORT/health" | grep -q '"testMode":true' && terugdraaien "De live app staat in testmodus (APP_ENV=test in de live .env?)."
 stap "Orders controleren (30 seconden)"
 sleep 30
 NA_ORDERS=$(aantal_orders "$LIVE_DATA/quotes.json")

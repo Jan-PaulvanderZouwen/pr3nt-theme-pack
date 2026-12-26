@@ -9,7 +9,7 @@ alle opmaak staat in `public/`.
 | Map | Wat erin zit |
 | --- | --- |
 | `server.js` | Start van de app: middleware, de aanvraag-API (`/api/quote`) en de volgorde waarin alle routes worden geregistreerd |
-| `paths.js`, `testmode.js`, `accounts.js`, `mailutils.js` | Mappen (data, uploads), testomgeving, inloggen en accounts, mailinstellingen |
+| `paths.js`, `accounts.js`, `mailutils.js` | Mappen (data, uploads), inloggen en accounts, mailinstellingen |
 | `data/` | Opslag: `quotes.json` en de andere JSON-bestanden altijd via `jsonfile.js` (veilig schrijven), claims van producenten |
 | `orders/` | Orders: lezen/opslaan (`admin.js`), beheerpagina's (`adminview.js`), eigen order, statusmails, herinneringen, webshop-sync |
 | `pricing/` | Prijzen: automatische offerte, slicer, modelinfo, btw en productievergoeding |
@@ -24,7 +24,7 @@ alle opmaak staat in `public/`.
 Regels die belangrijk zijn bij wijzigingen:
 
 - **Orders altijd via `readQuotes`/`writeQuotes`** (of `data/quotesfile.js`), nooit `quotes.json` zelf schrijven. Andere JSON-bestanden in `data/` via `data/jsonfile.js`. Zo kan een bestand nooit half of leeg worden overschreven.
-- Elke wijziging eerst op de testomgeving (`deploy/README.md`).
+- Live zetten met `deploy/live-bijwerken.sh` (`deploy/README.md`).
 
 ## Installatie lokaal
 
@@ -99,4 +99,4 @@ Webshoporders komen niet meer in een eigen tabblad, maar in **Orders**, net als 
 
 Bij de eerste start worden webshoporders die al verzonden of afgerond zijn overgeslagen, en krijgen alleen orders van ná de start een herinnering. Wat al verwerkt is, staat in `data/webshop-sync.json`.
 
-Bijwerken op de VPS gaat altijd via de scripts in `deploy/` (eerst test, dan live, met automatisch terugdraaien). Zie `deploy/README.md`.
+Bijwerken op de VPS gaat via `deploy/live-bijwerken.sh` (met een kopie van de data vooraf en automatisch terugdraaien). Zie `deploy/README.md`.
