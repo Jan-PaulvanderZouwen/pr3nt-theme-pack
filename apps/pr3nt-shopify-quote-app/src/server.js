@@ -3,7 +3,6 @@ import { registerTestMode, isTestMode } from './testmode.js';
 import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './orders/printoptions.js';
 import 'dotenv/config';
 import express from 'express';
-import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -92,8 +91,6 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: false }));
 app.use(cors({ origin: config.allowedOrigin, methods: ['POST', 'GET', 'OPTIONS'] }));
-// Pagina's, CSS en scripts gecomprimeerd versturen: scheelt de bezoeker en de server bandbreedte.
-app.use(compression());
 app.use(cookieParser());
 registerTestMode(app, { adminOnly });
 
