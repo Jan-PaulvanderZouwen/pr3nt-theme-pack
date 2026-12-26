@@ -1,10 +1,10 @@
 // Afgeleide orderinformatie voor het beheer: labels, groepen, wie is aan zet en wat er wacht.
-import { readQuotes } from '../admin.js';
+import { readQuotes } from '../orders/admin.js';
 import { readSettings } from '../accounts.js';
-import { estimatedPrintHours, chargedShipping, isPickup } from '../myparcel.js';
-import { readFilament, stockRows } from '../filament.js';
-import { readSeen, stockKey } from '../filamentseen.js';
-import { money, quoteSubtotalExVat } from '../vat.js';
+import { estimatedPrintHours, chargedShipping, isPickup } from '../shipping/myparcel.js';
+import { readFilament, stockRows } from '../production/filament.js';
+import { readSeen, stockKey } from '../production/filamentseen.js';
+import { money, quoteSubtotalExVat } from '../pricing/vat.js';
 
 export const steps = [
   ['received', 'Nieuw'],

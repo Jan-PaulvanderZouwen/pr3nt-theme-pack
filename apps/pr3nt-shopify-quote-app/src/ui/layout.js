@@ -1,9 +1,8 @@
 // Gedeelde paginaopbouw voor app.pr3nt.nl. Alle opmaak staat in public/app.css.
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { publicDir } from '../paths.js';
 
-const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
 // Versie in de URL zodat browsers na een deploy direct de nieuwe opmaak en scripts laden.
 export const assetVersion = (() => {
   try { return ['app.css', 'shell.css', 'portal.js', 'admin.js', 'cms.js'].map((file) => Math.round(statSync(path.join(publicDir, file)).mtimeMs).toString(36)).join(''); } catch { return '1'; }

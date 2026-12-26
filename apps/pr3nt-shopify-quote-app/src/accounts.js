@@ -2,9 +2,9 @@
 // De accounts en de productie-instellingen staan in data/work-settings.json; de sessie is een ondertekende cookie.
 import path from 'node:path';
 import { timingSafeEqual, randomUUID, createHmac, randomBytes, scryptSync } from 'node:crypto';
-import { readJsonFile, writeJsonFile } from './jsonfile.js';
-import { packagesFromBody, isCarrierId } from './packages.js';
-import { sessionSecret } from './sessionsecret.js';
+import { readJsonFile, writeJsonFile } from './data/jsonfile.js';
+import { packagesFromBody, isCarrierId } from './shipping/packages.js';
+import { sessionSecret } from './data/sessionsecret.js';
 import { dataDir } from './paths.js';
 
 const settingsFilePath = path.join(dataDir, 'work-settings.json');

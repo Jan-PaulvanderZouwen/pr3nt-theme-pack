@@ -1,7 +1,7 @@
 // Gedeelde opbouw voor het beheer: inloggen, zijbalk, paginakop en kleine hulpjes.
 import { e, logo, renderDocument, assetVersion } from './layout.js';
 import { sessionUser, isAdmin, isProducer, isTeam } from '../accounts.js';
-import { money } from '../vat.js';
+import { money } from '../pricing/vat.js';
 
 const zone = 'Europe/Amsterdam';
 

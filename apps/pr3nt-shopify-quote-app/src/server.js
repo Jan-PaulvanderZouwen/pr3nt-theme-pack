@@ -1,6 +1,6 @@
 // Moet als eerste: zet in de testomgeving mail en uitgaande verzoeken dicht vóór de rest laadt (zie testmode.js)
 import { registerTestMode, isTestMode } from './testmode.js';
-import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './printoptions.js';
+import { normalizePrintOptions, printOptionRows, hasCustomPrintOptions } from './orders/printoptions.js';
 import 'dotenv/config';
 import express from 'express';
 import compression from 'compression';
@@ -12,43 +12,43 @@ import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './admin.js';
-import { manualOrderPage, manualStartStatuses } from './manualorder.js';
+import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './orders/admin.js';
+import { manualOrderPage, manualStartStatuses } from './orders/manualorder.js';
 import { adminOnly, renderAdmin, pageHead } from './ui/adminshell.js';
 import { adminContext } from './ui/orders.js';
 import { sessionUser, isProducer } from './accounts.js';
-import { isMine, phaseOf } from './producers.js';
-import { registerSiteContentRoutes } from './sitecontent.js';
-import { registerPortalRoutes } from './portal.js';
-import { registerSelfServiceRoutes } from './selfservice.js';
-import { registerStatusMailRoutes } from './statusmails.js';
-import { registerShippingContextRoutes } from './shippingcontext.js';
-import { registerMollieRoutes } from './mollie.js';
-import { registerMyParcelRoutes } from './myparcel.js';
+import { isMine, phaseOf } from './producers/producers.js';
+import { registerSiteContentRoutes } from './cms/sitecontent.js';
+import { registerPortalRoutes } from './portal/portal.js';
+import { registerSelfServiceRoutes } from './portal/selfservice.js';
+import { registerStatusMailRoutes } from './orders/statusmails.js';
+import { registerShippingContextRoutes } from './orders/shippingcontext.js';
+import { registerMollieRoutes } from './payments/mollie.js';
+import { registerMyParcelRoutes } from './shipping/myparcel.js';
 import { registerAccountRoutes } from './accounts.js';
-import { registerQuoteTemplateRoutes } from './quotetemplate.js';
-import { registerProductionPricingRoutes } from './productionpricing.js';
-import { registerFilamentRoutes } from './filament.js';
-import { registerPortalViewRoutes } from './portalview.js';
-import { registerAdminViewRoutes } from './adminview.js';
-import { registerWorkViewRoutes } from './workview.js';
+import { registerQuoteTemplateRoutes } from './orders/quotetemplate.js';
+import { registerProductionPricingRoutes } from './pricing/productionpricing.js';
+import { registerFilamentRoutes } from './production/filament.js';
+import { registerPortalViewRoutes } from './portal/portalview.js';
+import { registerAdminViewRoutes } from './orders/adminview.js';
+import { registerWorkViewRoutes } from './production/workview.js';
 import { registerCmsRoutes } from './cms/routes.js';
 import { post as cmsPost } from './cms/client.js';
 import { mailFrom, transactionalMailOptions } from './mailutils.js';
-import { startWebshopSync } from './webshopsync.js';
-import { registerProducerInviteRoutes } from './producerinvite.js';
-import { registerProducerViewRoutes } from './producerview.js';
-import { registerPayoutViewRoutes } from './payoutview.js';
-import { registerProducerMailingRoutes } from './producermailing.js';
-import { registerMailSignatureRoutes } from './mailsignature.js';
-import { startProducerMail } from './producermail.js';
-import { registerPackageRoutes } from './packageroutes.js';
-import { registerLabelRoutes } from './labels.js';
-import { startTrackingSync } from './tracking.js';
-import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
-import { registerAutoQuoteRoutes, priceForRequest } from './autoquote.js';
-import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
-import { appRoot, dataDir, uploadDir } from './paths.js';
+import { startWebshopSync } from './orders/webshopsync.js';
+import { registerProducerInviteRoutes } from './producers/producerinvite.js';
+import { registerProducerViewRoutes } from './producers/producerview.js';
+import { registerPayoutViewRoutes } from './producers/payoutview.js';
+import { registerProducerMailingRoutes } from './producers/producermailing.js';
+import { registerMailSignatureRoutes } from './producers/mailsignature.js';
+import { startProducerMail } from './producers/producermail.js';
+import { registerPackageRoutes } from './orders/packageroutes.js';
+import { registerLabelRoutes } from './shipping/labels.js';
+import { startTrackingSync } from './shipping/tracking.js';
+import { registerQuoteReminderRoutes, startQuoteReminders } from './orders/quotereminders.js';
+import { registerAutoQuoteRoutes, priceForRequest } from './pricing/autoquote.js';
+import { readQuotesFile, writeQuotesFile } from './data/quotesfile.js';
+import { dataDir, uploadDir, publicDir } from './paths.js';
 
 const config = {
   port: Number(process.env.PORT || 3000),
@@ -365,7 +365,7 @@ app.get('/health', (_req, res) => {
 });
 
 // Elke link naar /assets heeft een versie (?v=...) die bij elke wijziging verandert, dus de browser mag ze lang bewaren.
-app.use('/assets', express.static(path.join(appRoot, 'public'), { maxAge: '30d', immutable: true }));
+app.use('/assets', express.static(publicDir, { maxAge: '30d', immutable: true }));
 
 // Pagina's (GET) eerst; de routes die daarna komen slaan alleen nog wijzigingen op.
 registerPortalViewRoutes(app);

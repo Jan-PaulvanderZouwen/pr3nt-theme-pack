@@ -4,10 +4,10 @@ import { adminOnly } from '../ui/adminshell.js';
 import { get, post, put, del } from './client.js';
 import { BASE, url, cmsError } from './ui.js';
 import * as v from './views.js';
-import { readQuotes } from '../admin.js';
-import { readSyncState, stopReminders, reminderAfter } from '../webshopsync.js';
+import { readQuotes } from '../orders/admin.js';
+import { readSyncState, stopReminders, reminderAfter } from '../orders/webshopsync.js';
 import { readSettings } from '../accounts.js';
-import { inviteProducer, sendInviteMail, companyFromApplication } from '../producerinvite.js';
+import { inviteProducer, sendInviteMail, companyFromApplication } from '../producers/producerinvite.js';
 
 const EMPTY_PRODUCT = { name: '', brand: '', sku: '', category_id: '', material: 'PLA', weight: '1 kg', diameter: '1,75 mm', sort: 0, slug: '', price: '', purchase_price: '', summary: '', description: '', highlights: [], colors: [], colors_out: [], in_stock: 1, featured: 0, print_profile: '', print_settings: {}, images: [] };
 
