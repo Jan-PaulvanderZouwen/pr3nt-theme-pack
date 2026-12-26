@@ -1,14 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { calculateProductionPrice } from './productionpricing.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const quotesFilePath = path.join(dataDir, 'quotes.json');
 
 const oldTemplate = `const quoteTemplate=[["Fillament","€0,12 per gram","","0,12"],["Print-uren","€0,35 per uur","","0,35"],["Verwerkingskosten","","1","7,50"],["Verzendkosten","incl. track & trace","1","6,55"],["Verpakkingskosten","","1","3,50"]];`;
 

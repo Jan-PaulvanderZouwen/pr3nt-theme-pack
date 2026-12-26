@@ -1,14 +1,10 @@
 // Werkplaats: productiebord, planning, filament, instellingen en cijfers in de pr3nt-huisstijl. De website beheer je in src/cms/.
 // Opslaan gaat via de bestaande POST-routes in myparcel.js, filament.js en sitecontent.js.
-import { randomUUID } from 'node:crypto';
 import { e } from './ui/layout.js';
 import {
-  staffOnly, teamOnly, adminOnly, renderAdmin, pageHead, notice, emptyState, dot, swatch, euro, ago, plural, clockText, timeOnly, hoursText, initials, displayName,
-  nowWallClock, wallClock, dayLabel, shortDay, addDays, dateFromKey,
+  teamOnly, adminOnly, renderAdmin, pageHead, notice, emptyState, dot, swatch, euro, ago, plural, hoursText, initials, displayName, dateFromKey,
 } from './ui/adminshell.js';
-import {
-  adminContext, productionOrders, printHours, printerOf, nextFreeSlot, needsPlanning, isRush, lowStockGrams, statusText, wallMs,
-} from './ui/orders.js';
+import { adminContext, productionOrders, printHours, isRush, lowStockGrams, statusText } from './ui/orders.js';
 import { isAdmin, isWorker, isProducer, readSettings, chargedShipping, isPickup, fillTrackingFromMyParcel, sessionUser, startImpersonation, stopImpersonation } from './myparcel.js';
 import { readQuotes, writeQuotes } from './admin.js';
 import { sendCustomerMail } from './statusmails.js';
@@ -25,16 +21,6 @@ import { markSeen } from './filamentseen.js';
 import { quoteTotalInclVat, money, vatRatePercent } from './vat.js';
 import { packageOptions, packageOf, defaultPackageId, myParcelTypes, myParcelCarriers } from './packages.js';
 import { carrierName } from './carriers.js';
-
-const baseUrl = String(process.env.APP_BASE_URL || 'https://app.pr3nt.nl').replace(/\/$/, '');
-
-function durationText(minutes) {
-  const total = Math.max(0, Math.round(minutes));
-  const hours = Math.floor(total / 60);
-  const rest = total % 60;
-  if (!hours) return `${rest} min`;
-  return rest ? `${hours}u ${String(rest).padStart(2, '0')}m` : `${hours} uur`;
-}
 
 function grams(value) {
   const number = money(value);

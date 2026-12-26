@@ -4,7 +4,6 @@ import { readSettings, estimatedPrintHours, chargedShipping, isPickup } from '..
 import { readFilament, stockRows } from '../filament.js';
 import { readSeen, stockKey } from '../filamentseen.js';
 import { money, quoteSubtotalExVat } from '../vat.js';
-import { nowWallClock, wallClock } from './adminshell.js';
 
 export const steps = [
   ['received', 'Nieuw'],
@@ -138,51 +137,6 @@ export function productionOrders(quotes) {
 
 export function printHours(quote) {
   return money(quote.estimatedPrintHours || estimatedPrintHours(quote));
-}
-
-export function printerOf(quote, settings) {
-  return settings.printers.find((printer) => printer.id === quote.assignedPrinter || printer.name === quote.assignedPrinter) || null;
-}
-
-// Per printer: wat ligt er nu op, en wat komt hierna.
-export function printerStates(quotes, settings) {
-  const now = nowWallClock().stamp;
-  const planned = productionOrders(quotes).filter((quote) => wallClock(quote.scheduledStartAt) && wallClock(quote.scheduledEndAt));
-  return settings.printers.map((printer) => {
-    const mine = planned.filter((quote) => (printerOf(quote, settings) || settings.printers[0])?.id === printer.id).sort((a, b) => String(a.scheduledStartAt).localeCompare(String(b.scheduledStartAt)));
-    const job = mine.find((quote) => wallClock(quote.scheduledStartAt).stamp <= now && wallClock(quote.scheduledEndAt).stamp > now && quote.status !== 'ready_to_ship');
-    const next = mine.find((quote) => wallClock(quote.scheduledStartAt).stamp > now);
-    return { ...printer, job, next, jobs: mine };
-  });
-}
-
-export function wallMs(stamp) {
-  const clock = wallClock(stamp);
-  return clock ? Date.UTC(clock.y, clock.m - 1, clock.d, clock.hh, clock.mm) : 0;
-}
-
-function stampOf(ms) {
-  return new Date(ms).toISOString().slice(0, 16);
-}
-
-// Eerstvolgende vrije plek waar deze print helemaal in past: per printer het eerste gat dat lang genoeg is.
-// Standaard vanaf het volgende hele uur, met fromNow vanaf nu (voor 'Nu starten').
-export function nextFreeSlot(quotes, settings, hours = 1, { fromNow = false } = {}) {
-  const now = wallMs(nowWallClock().stamp);
-  const base = fromNow ? now : Math.ceil(now / 3600000) * 3600000;
-  const need = Math.max(0.25, hours) * 3600000;
-  const options = printerStates(quotes, settings).map((printer) => {
-    const busy = printer.jobs.filter((quote) => quote.status !== 'ready_to_ship').map((quote) => [wallMs(quote.scheduledStartAt), wallMs(quote.scheduledEndAt)]).filter(([, end]) => end > base).sort((a, b) => a[0] - b[0]);
-    let start = base;
-    for (const [from, to] of busy) {
-      if (from - start >= need) break;
-      start = Math.max(start, to);
-    }
-    return { printer, ms: start, start: stampOf(start) };
-  });
-  options.sort((a, b) => a.ms - b.ms);
-  const best = options[0] || { printer: settings.printers[0], ms: base, start: stampOf(base) };
-  return { ...best, isNow: best.ms === now };
 }
 
 export const lowStockGrams = 300;

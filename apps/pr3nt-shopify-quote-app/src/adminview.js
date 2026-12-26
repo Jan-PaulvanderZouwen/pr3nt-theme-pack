@@ -2,22 +2,17 @@
 // De opslaan-routes (POST) blijven in admin.js, mollie.js, statusmails.js en myparcel.js; deze module toont alleen.
 import { randomUUID } from 'node:crypto';
 import { e, logo, renderDocument, assetVersion } from './ui/layout.js';
+import { adminOnly, renderAdmin, pageHead, notice, emptyState, dot, euro, ago, initials, plural } from './ui/adminshell.js';
 import {
-  staffOnly, adminOnly, renderAdmin, pageHead, notice, emptyState, dot, euro, ago, displayName, initials, plural, clockText, timeOnly, swatch, hoursText,
-} from './ui/adminshell.js';
-import {
-  steps, stepIndex, statusPill, statusText, groups, groupsOf, isRush, isPaid, isAccepted, isWaiting, isSystemMessage, conversation, waitsForReply, lastActivity,
-  needsQuote, needsPlanning, adminContext, printHours, printerOf, statusTone,
+  steps, stepIndex, statusPill, statusText, groups, groupsOf, isRush, isPaid, isAccepted, isWaiting, isSystemMessage, conversation, waitsForReply, lastActivity, needsQuote, needsPlanning, adminContext, statusTone,
 } from './ui/orders.js';
-import {
-  readQuotes, writeQuotes, ensurePortalToken, applyAutomaticStatus, portalUrl, archiveRetentionDays, archiveDeleteDate,
-} from './admin.js';
-import { authenticateUser, setInternalSession, sessionUser, isAdmin, isWorker, isTeam, isProducer, canCreateShipment, isPickup, chargedShipping } from './myparcel.js';
+import { readQuotes, writeQuotes, ensurePortalToken, applyAutomaticStatus, portalUrl, archiveRetentionDays, archiveDeleteDate } from './admin.js';
+import { authenticateUser, setInternalSession, sessionUser, isAdmin, isTeam, isProducer, canCreateShipment, isPickup, chargedShipping } from './myparcel.js';
 import { updateMissingProductionPrices } from './productionpricing.js';
 import { carriers, carrierOf, carrierName, trackingUrl } from './carriers.js';
 import { shippingOf } from './shippingcontext.js';
-import { quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent, money, fmt } from './vat.js';
-import { viewerScript, quoteFiles, fileName, fileExt } from './portalview.js';
+import { quoteLines, quoteSubtotalExVat, quoteVatAmount, quoteTotalInclVat, vatRatePercent, money } from './vat.js';
+import { viewerScript, quoteFiles, fileName } from './portalview.js';
 import { filesBlock, fileVersions, findFile } from './orderfiles.js';
 import { printOptionsHtml } from './printoptions.js';
 import { producerFee } from './producers.js';

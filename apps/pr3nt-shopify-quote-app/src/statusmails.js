@@ -1,11 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
-import { registerPortalFileCarouselRoutes } from './portalfilecarousel.js';
 import { registerShippingAddressRoutes } from './shippingaddress.js';
-import { registerPortalMobileRoutes } from './portalmobile.js';
-import { registerPortalCheckoutCopyRoutes } from './portalcheckoutcopy.js';
 import { exportQuoteDesigns } from './designsync.js';
 import { sendPersonalQuoteMail } from './autoquote.js';
 import { carrierName, trackingUrl } from './carriers.js';
@@ -16,9 +12,7 @@ import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
 const uploadDir = path.resolve(appRoot, process.env.UPLOAD_DIR || 'uploads/quotes');
-const quotesFilePath = path.join(dataDir, 'quotes.json');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 
 const labels = {
@@ -174,10 +168,7 @@ function registerDesignExportAfterQuote(app) {
 
 export function registerStatusMailRoutes(app) {
   registerDesignExportAfterQuote(app);
-  registerPortalFileCarouselRoutes(app);
   registerShippingAddressRoutes(app);
-  registerPortalMobileRoutes(app);
-  registerPortalCheckoutCopyRoutes(app);
 
   app.post('/portal/:token/accept', async (req, res) => {
     const quotes = await readQuotes();

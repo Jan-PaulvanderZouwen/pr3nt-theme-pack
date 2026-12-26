@@ -9,7 +9,7 @@ import helmet from 'helmet';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerAdminRoutes, saveQuoteToInbox, readQuotes, writeQuotes } from './admin.js';
@@ -21,9 +21,7 @@ import { isMine, phaseOf } from './producers.js';
 import { registerSiteContentRoutes } from './sitecontent.js';
 import { registerPortalRoutes } from './portal.js';
 import { registerSelfServiceRoutes } from './selfservice.js';
-import { registerPortalDomFixRoutes } from './portaldomfix.js';
 import { registerStatusMailRoutes } from './statusmails.js';
-import { registerQuoteContextRoutes } from './quotecontext.js';
 import { registerShippingContextRoutes } from './shippingcontext.js';
 import { registerMollieRoutes } from './mollie.js';
 import { registerMyParcelRoutes } from './myparcel.js';
@@ -368,27 +366,20 @@ app.get('/health', (_req, res) => {
 
 app.use('/assets', express.static(path.join(appRoot, 'public'), { maxAge: '1h' }));
 
-// Nieuw klantportaal. Staat bovenaan zodat de oude HTML-aanpassende middleware deze pagina's niet meer raakt.
-// Terug naar het oude portaal: zet PORTAL_DESIGN=classic in .env en herstart.
-if (process.env.PORTAL_DESIGN !== 'classic') registerPortalViewRoutes(app);
-
-// Nieuw beheer (orders, productie, planning, filament, instellingen, cijfers, website). Alleen de pagina's (GET) en het inloggen;
-// opslaan loopt nog via de bestaande routes hieronder. Terug naar het oude beheer: zet ADMIN_DESIGN=classic in .env en herstart.
-// Website-CMS voor pr3nt.nl op /admin/website (altijd aan, ook in het oude beheer)
+// Pagina's (GET) eerst; de routes die daarna komen slaan alleen nog wijzigingen op.
+registerPortalViewRoutes(app);
+// Website-CMS voor pr3nt.nl op /admin/website
 registerCmsRoutes(app);
-if (process.env.ADMIN_DESIGN !== 'classic' && process.env.PORTAL_DESIGN !== 'classic') {
-  registerAdminViewRoutes(app);
-  registerProducerViewRoutes(app);
-  registerPayoutViewRoutes(app);
-  registerProducerMailingRoutes(app);
-  registerMailSignatureRoutes(app);
-  registerWorkViewRoutes(app);
-}
+registerAdminViewRoutes(app);
+registerProducerViewRoutes(app);
+registerPayoutViewRoutes(app);
+registerProducerMailingRoutes(app);
+registerMailSignatureRoutes(app);
+registerWorkViewRoutes(app);
 
 registerPackageRoutes(app);
 registerLabelRoutes(app);
 registerQuoteReminderRoutes(app);
-registerQuoteContextRoutes(app);
 registerShippingContextRoutes(app);
 registerFilamentRoutes(app);
 registerProductionPricingRoutes(app);
@@ -405,8 +396,7 @@ registerQuoteTemplateRoutes(app);
 registerAdminRoutes(app);
 registerSiteContentRoutes(app);
 
-// Customer portal routes. Keep the final portal DOM layer before the base portal renderer.
-registerPortalDomFixRoutes(app);
+// Klantportaal: opslaan van berichten, gegevens, uploads en supportvragen
 registerSelfServiceRoutes(app);
 registerPortalRoutes(app);
 

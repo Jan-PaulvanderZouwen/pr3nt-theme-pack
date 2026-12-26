@@ -1,15 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { applyVatFields, quoteTotalInclVat, quoteVatSummary } from './vat.js';
 import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const appRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
-const quotesFilePath = path.join(dataDir, 'quotes.json');
 const baseUrl = process.env.APP_BASE_URL || 'https://app.pr3nt.nl';
 const waitingCustomerStatus = 'waiting_customer';
 const waitingCustomerLabel = 'Wacht op klantreactie';

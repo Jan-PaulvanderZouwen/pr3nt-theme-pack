@@ -1,6 +1,6 @@
 // Gedeelde opbouw voor het beheer: inloggen, zijbalk, paginakop en kleine hulpjes.
 import { e, logo, renderDocument, assetVersion } from './layout.js';
-import { sessionUser, isAdmin, isWorker, isProducer, isTeam } from '../myparcel.js';
+import { sessionUser, isAdmin, isProducer, isTeam } from '../myparcel.js';
 import { money } from '../vat.js';
 
 const zone = 'Europe/Amsterdam';
@@ -19,14 +19,6 @@ function refreshAdminCookie(res, user) {
 function toLogin(req, res) {
   const next = encodeURIComponent(req.originalUrl || '/admin');
   return res.redirect(`/admin/login?next=${next}`);
-}
-
-export function staffOnly(req, res, next) {
-  const user = sessionUser(req);
-  if (!isWorker(user)) return toLogin(req, res);
-  req.internalUser = user;
-  refreshAdminCookie(res, user);
-  return next();
 }
 
 // Productie: eigen team én externe producenten (die zien daar alleen nieuwe en eigen orders).
@@ -92,23 +84,6 @@ export function dayLabel(key, { long = false } = {}) {
   return long ? `${day[0].toUpperCase()}${day.slice(1)} ${date.getUTCDate()} ${monthNames[date.getUTCMonth()]}` : `${day.slice(0, 2)} ${date.getUTCDate()} ${monthNames[date.getUTCMonth()]}`;
 }
 
-export function shortDay(key) {
-  return dayNames[dateFromKey(key).getUTCDay()].slice(0, 2);
-}
-
-export function clockText(value = '') {
-  const clock = wallClock(value);
-  if (!clock) return '';
-  const time = `${String(clock.hh).padStart(2, '0')}:${String(clock.mm).padStart(2, '0')}`;
-  const label = dayLabel(clock.date);
-  return `${label === 'Vandaag' ? 'vandaag' : label === 'Morgen' ? 'morgen' : label === 'Gisteren' ? 'gisteren' : label} ${time}`;
-}
-
-export function timeOnly(value = '') {
-  const clock = wallClock(value);
-  return clock ? `${String(clock.hh).padStart(2, '0')}:${String(clock.mm).padStart(2, '0')}` : '';
-}
-
 export function ago(value) {
   const time = new Date(value || 0).getTime();
   if (!time) return '';
@@ -121,14 +96,6 @@ export function ago(value) {
   if (days === 1) return 'gisteren';
   if (days < 14) return `${days} dagen geleden`;
   return new Date(time).toLocaleDateString('nl-NL', { timeZone: zone, day: 'numeric', month: 'short' });
-}
-
-export function greeting() {
-  const hour = nowWallClock().hh;
-  if (hour < 6) return 'Goedenacht';
-  if (hour < 12) return 'Goedemorgen';
-  if (hour < 18) return 'Goedemiddag';
-  return 'Goedenavond';
 }
 
 // ---------- Kleine opmaakhulpjes ----------
