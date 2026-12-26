@@ -8,6 +8,7 @@ import { carriers, carrierOf } from './carriers.js';
 import { sessionUser, isAdmin, fillTrackingFromMyParcel } from './myparcel.js';
 import { readClaims, applyClaims, setClaim, releaseClaim } from './claims.js';
 import { notifyProducerAssigned, notifyProducerReleased } from './producermail.js';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -234,9 +235,7 @@ export async function readQuotes() {
 export async function writeQuotes(quotes) {
   if (!Array.isArray(quotes)) throw new Error('writeQuotes verwacht een lijst.');
   await backupQuotesFile();
-  const temp = `${quotesFilePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temp, JSON.stringify(quotes, null, 2));
-  await rename(temp, quotesFilePath);
+  await writeQuotesFile(quotes);
 }
 
 async function notifyCustomerQuoteSent(quote) {

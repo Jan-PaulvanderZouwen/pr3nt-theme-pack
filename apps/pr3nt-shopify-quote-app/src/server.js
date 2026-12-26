@@ -48,6 +48,7 @@ import { registerLabelRoutes } from './labels.js';
 import { startTrackingSync } from './tracking.js';
 import { registerQuoteReminderRoutes, startQuoteReminders } from './quotereminders.js';
 import { registerAutoQuoteRoutes, priceForRequest } from './autoquote.js';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -325,11 +326,11 @@ async function createQuoteMetaobject(quote) {
 }
 
 async function saveQuoteLocally(quote) {
-  const filePath = path.join(config.dataDir, 'quotes.json');
-  let list = [];
-  try { list = JSON.parse(await readFile(filePath, 'utf8')); } catch { list = []; }
+  // Nooit een lege lijst bij een kapot bestand: dan zou deze ene aanvraag alle orders overschrijven.
+  // De aanvraag zelf staat dan nog in data/quote-inbox en komt terug zodra quotes.json hersteld is.
+  const list = await readQuotesFile();
   list.unshift(quote);
-  await writeFile(filePath, JSON.stringify(list, null, 2));
+  await writeQuotesFile(list);
 }
 
 function transporter() {

@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -8,18 +9,9 @@ const appRoot = path.resolve(__dirname, '..');
 const dataDir = path.resolve(appRoot, process.env.DATA_DIR || 'data');
 const quotesFilePath = path.join(dataDir, 'quotes.json');
 
-async function readQuotes() {
-  try {
-    const quotes = JSON.parse(await readFile(quotesFilePath, 'utf8'));
-    return Array.isArray(quotes) ? quotes : [];
-  } catch {
-    return [];
-  }
-}
-
-async function writeQuotes(quotes) {
-  await writeFile(quotesFilePath, JSON.stringify(quotes, null, 2));
-}
+// Lezen en schrijven via quotesfile.js: veilig bij gelijktijdig schrijven, en nooit een lege lijst bij een kapot bestand.
+const readQuotes = readQuotesFile;
+const writeQuotes = writeQuotesFile;
 
 export function registerQuoteCheckoutRoutes(app) {
   app.post('/portal/:token/accept', async (req, res) => {

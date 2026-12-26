@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,20 +109,14 @@ export function applyAutomaticProductionPrice(quote = {}) {
 }
 
 export async function updateMissingProductionPrices() {
-  let quotes = [];
-  try {
-    quotes = JSON.parse(await readFile(quotesFilePath, 'utf8'));
-    if (!Array.isArray(quotes)) quotes = [];
-  } catch {
-    quotes = [];
-  }
+  const quotes = await readQuotesFile();
 
   let changed = false;
   for (const quote of quotes) {
     if (quote.archivedAt) continue;
     if (applyAutomaticProductionPrice(quote)) changed = true;
   }
-  if (changed) await writeFile(quotesFilePath, JSON.stringify(quotes, null, 2));
+  if (changed) await writeQuotesFile(quotes);
   return changed;
 }
 

@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyVatFields, quoteTotalInclVat, quoteVatSummary } from './vat.js';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,18 +60,9 @@ function quoteLines(quote) {
   return [];
 }
 
-async function readQuotes() {
-  try {
-    const quotes = JSON.parse(await readFile(quotesFilePath, 'utf8'));
-    return Array.isArray(quotes) ? quotes : [];
-  } catch {
-    return [];
-  }
-}
-
-async function writeQuotes(quotes) {
-  await writeFile(quotesFilePath, JSON.stringify(quotes, null, 2));
-}
+// Lezen en schrijven via quotesfile.js: veilig bij gelijktijdig schrijven, en nooit een lege lijst bij een kapot bestand.
+const readQuotes = readQuotesFile;
+const writeQuotes = writeQuotesFile;
 
 function ensurePortalToken(quote) {
   if (!quote.portalToken) quote.portalToken = randomUUID();
