@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomUUID, createHmac, randomBytes, scryptSync } from 'node:crypto';
 import { sessionSecret } from './sessionsecret.js';
 import { readClaims, applyClaims } from './claims.js';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,8 +25,8 @@ function safeEquals(a = '', b = '') { const left = Buffer.from(String(a)); const
 
 async function readJson(filePath, fallback) { try { const data = JSON.parse(await readFile(filePath, 'utf8')); return data || fallback; } catch { return fallback; } }
 async function writeJson(filePath, data) { await writeFile(filePath, JSON.stringify(data, null, 2)); }
-async function readQuotes() { const quotes = await readJson(quotesFilePath, []); if (!Array.isArray(quotes)) return []; applyClaims(quotes, await readClaims()); return quotes; }
-async function writeQuotes(quotes) { await writeJson(quotesFilePath, quotes); }
+async function readQuotes() { const quotes = await readQuotesFile(); applyClaims(quotes, await readClaims()); return quotes; }
+async function writeQuotes(quotes) { await writeQuotesFile(quotes); }
 
 function passwordHash(password) { const salt = randomBytes(16).toString('hex'); const hash = scryptSync(String(password || ''), salt, 64).toString('hex'); return `${salt}:${hash}`; }
 function verifyPassword(password, storedHash = '') { if (!storedHash || !storedHash.includes(':')) return false; const [salt, hash] = storedHash.split(':'); const check = scryptSync(String(password || ''), salt, 64).toString('hex'); return safeEquals(check, hash); }

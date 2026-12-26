@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
+import { readQuotesFile, writeQuotesFile } from './quotesfile.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,18 +69,9 @@ function quoteTotal(quote) {
   return quoteLines(quote).reduce((sum, line) => sum + money(line.qty || 1) * money(line.unit || 0), 0);
 }
 
-async function readQuotes() {
-  try {
-    const quotes = JSON.parse(await readFile(quotesFilePath, 'utf8'));
-    return Array.isArray(quotes) ? quotes : [];
-  } catch {
-    return [];
-  }
-}
-
-async function writeQuotes(quotes) {
-  await writeFile(quotesFilePath, JSON.stringify(quotes, null, 2));
-}
+// Lezen en schrijven via quotesfile.js: veilig bij gelijktijdig schrijven, en nooit een lege lijst bij een kapot bestand.
+const readQuotes = readQuotesFile;
+const writeQuotes = writeQuotesFile;
 
 function statusIndex(status) {
   const index = statuses.findIndex(([value]) => value === status);
