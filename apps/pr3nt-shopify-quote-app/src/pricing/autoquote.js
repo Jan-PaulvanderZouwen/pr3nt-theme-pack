@@ -190,7 +190,7 @@ export async function calculateAutoQuote(quote, settings = {}, shopSettings = {}
     const { calculateProductionPrice } = await import('./productionpricing.js');
     const { shipFee } = await import('../producers/producers.js');
     const sum = (list) => list.reduce((total, line) => total + money(line.qty || 1) * money(line.unit || 0), 0);
-    const producerOf = () => calculateProductionPrice({ quoteLines: lines.filter((line) => !isShippingLine(line)) }).amount + (lines.some(isShippingLine) ? shipFee() : 0);
+    const producerOf = () => calculateProductionPrice({ quoteLines: lines.filter((line) => !isShippingLine(line)), autoQuote: { files: results } }).amount + (lines.some(isShippingLine) ? shipFee() : 0);
     const left = () => sum(lines) - sum(lines.filter(isShippingLine)) - producerOf();
     const processing = lines.find((line) => line.label === 'Verwerkingskosten');
     // Minimaal een vast bedrag, en minimaal een percentage van de totaalprijs excl. btw (wat erbij komt telt ook mee).

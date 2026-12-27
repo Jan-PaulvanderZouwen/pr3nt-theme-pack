@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { readQuotesFile, writeQuotesFile } from '../data/quotesfile.js';
+import { dataDir } from '../paths.js';
 
 function money(value) {
   const number = Number(String(value || '0').replace(',', '.'));
@@ -33,25 +36,51 @@ function labelIncludes(line = {}, words = []) {
   return words.some((word) => text.includes(word));
 }
 
-function quotePrintHours(quote = {}) {
-  const line = quoteLines(quote).find((item) => labelIncludes(item, ['print-uren', 'printuren', 'print uren', 'printtijd', 'print time']));
-  return money(line?.qty || line?.quantity || 0);
+function sumQty(quote, words) {
+  return quoteLines(quote).filter((item) => labelIncludes(item, words)).reduce((sum, item) => sum + money(item.qty || item.quantity || 0), 0);
 }
 
-function quoteMaterialGrams(quote = {}) {
-  const line = quoteLines(quote).find((item) => labelIncludes(item, ['fillament', 'filament', 'materiaal', 'gram']));
-  return money(line?.qty || line?.quantity || 0);
+// De offerte rekent bewust ruim (marge op filament en printuren, zie Offerteberekening). Die marge is voor Pr3nt;
+// de producent krijgt betaald over wat hij echt print.
+function marginFactors() {
+  try {
+    const saved = JSON.parse(readFileSync(path.join(dataDir, 'autoquote.json'), 'utf8'));
+    return { grams: money(saved.gramFactor) || 1.5, hours: money(saved.hourFactor) || 2 };
+  } catch {
+    return { grams: 1.5, hours: 2 };
+  }
+}
+
+// Echte slicerwaarden uit de automatische offerte, als elk model berekend kon worden.
+function slicerTotals(quote = {}) {
+  const files = Array.isArray(quote.autoQuote?.files) ? quote.autoQuote.files : [];
+  if (!files.length || files.some((file) => file.error || !(money(file.slicerGrams) > 0))) return null;
+  const qty = (file) => Math.max(1, money(file.qty) || 1);
+  return {
+    grams: files.reduce((sum, file) => sum + money(file.slicerGrams) * qty(file), 0),
+    hours: files.reduce((sum, file) => sum + money(file.slicerHours) * qty(file), 0),
+  };
+}
+
+// Grammen en printuren waarover de producent betaald krijgt: de slicer, anders de offerteregels zonder de marge.
+function printedAmounts(quote = {}) {
+  const slicer = slicerTotals(quote);
+  if (slicer) return { ...slicer, source: 'slicer' };
+  const factors = marginFactors();
+  const grams = sumQty(quote, ['fillament', 'filament', 'materiaal', 'gram']);
+  const hours = sumQty(quote, ['print-uren', 'printuren', 'print uren', 'printtijd', 'print time']);
+  return { grams: grams / factors.grams, hours: hours / factors.hours, source: 'offerte' };
 }
 
 export function calculateProductionPrice(quote = {}) {
   const subtotal = quoteSubtotal(quote);
   if (subtotal <= 0) return { amount: 0, hours: 0, grams: 0, subtotal: 0, capped: false };
 
-  const hours = quotePrintHours(quote);
-  const grams = quoteMaterialGrams(quote);
+  const { grams, hours, source } = printedAmounts(quote);
+  // Jan-Paul, 27-12-2026: €0,04 per gram, €0,20 per printuur en €1,50 start, over de echte slicerwaarden.
   const hourlyRate = setting('PRODUCTION_HOUR_RATE', 0.20);
-  const gramRate = setting('PRODUCTION_GRAM_RATE', 0.06);
-  const startFee = setting('PRODUCTION_START_FEE', 2.50);
+  const gramRate = setting('PRODUCTION_GRAM_RATE', 0.04);
+  const startFee = setting('PRODUCTION_START_FEE', 1.50);
   const fallbackPercentage = setting('PRODUCTION_FALLBACK_PERCENTAGE', 0.45);
   const maxPercentage = setting('PRODUCTION_MAX_PERCENTAGE', 0.65);
 
@@ -65,6 +94,7 @@ export function calculateProductionPrice(quote = {}) {
     amount,
     hours,
     grams,
+    source,
     subtotal,
     hourlyRate,
     gramRate,
@@ -86,8 +116,8 @@ export function applyAutomaticProductionPrice(quote = {}) {
   const changed = quote.productionAmount !== nextAmount || quote.productionAmountSource !== 'auto';
   quote.productionAmount = nextAmount;
   quote.productionAmountSource = 'auto';
-  quote.productionHours = String(result.hours || '');
-  quote.productionGrams = String(result.grams || '');
+  quote.productionHours = String(Math.round(result.hours * 100) / 100 || '');
+  quote.productionGrams = String(Math.round(result.grams * 10) / 10 || '');
   quote.productionPricing = {
     subtotal: fmt(result.subtotal),
     hourlyRate: fmt(result.hourlyRate),
