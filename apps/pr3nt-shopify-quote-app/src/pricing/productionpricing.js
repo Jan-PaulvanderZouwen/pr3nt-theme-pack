@@ -40,6 +40,9 @@ function sumQty(quote, words) {
   return quoteLines(quote).filter((item) => labelIncludes(item, words)).reduce((sum, item) => sum + money(item.qty || item.quantity || 0), 0);
 }
 
+const gramWords = ['fillament', 'filament', 'materiaal', 'gram'];
+const hourWords = ['print-uren', 'printuren', 'print uren', 'printtijd', 'print time'];
+
 // De offerte rekent bewust ruim (marge op filament en printuren, zie Offerteberekening). Die marge is voor Pr3nt;
 // de producent krijgt betaald over wat hij echt print.
 function marginFactors() {
@@ -56,10 +59,17 @@ function slicerTotals(quote = {}) {
   const files = Array.isArray(quote.autoQuote?.files) ? quote.autoQuote.files : [];
   if (!files.length || files.some((file) => file.error || !(money(file.slicerGrams) > 0))) return null;
   const qty = (file) => Math.max(1, money(file.qty) || 1);
-  return {
-    grams: files.reduce((sum, file) => sum + money(file.slicerGrams) * qty(file), 0),
-    hours: files.reduce((sum, file) => sum + money(file.slicerHours) * qty(file), 0),
+  const grams = files.reduce((sum, file) => sum + money(file.slicerGrams) * qty(file), 0);
+  const hours = files.reduce((sum, file) => sum + money(file.slicerHours) * qty(file), 0);
+  // Is de offerte na de berekening aangepast (bijvoorbeeld een tweede exemplaar erbij), dan schaalt de vergoeding mee
+  // met de filament- en printuurregels zoals ze nu in de offerte staan.
+  const autoLines = { quoteLines: Array.isArray(quote.autoQuote?.lines) ? quote.autoQuote.lines : [] };
+  const ratio = (words) => {
+    const before = sumQty(autoLines, words);
+    const now = sumQty(quote, words);
+    return before > 0 && now > 0 ? now / before : 1;
   };
+  return { grams: grams * ratio(gramWords), hours: hours * ratio(hourWords) };
 }
 
 // Grammen en printuren waarover de producent betaald krijgt: de slicer, anders de offerteregels zonder de marge.
@@ -67,8 +77,8 @@ function printedAmounts(quote = {}) {
   const slicer = slicerTotals(quote);
   if (slicer) return { ...slicer, source: 'slicer' };
   const factors = marginFactors();
-  const grams = sumQty(quote, ['fillament', 'filament', 'materiaal', 'gram']);
-  const hours = sumQty(quote, ['print-uren', 'printuren', 'print uren', 'printtijd', 'print time']);
+  const grams = sumQty(quote, gramWords);
+  const hours = sumQty(quote, hourWords);
   return { grams: grams / factors.grams, hours: hours / factors.hours, source: 'offerte' };
 }
 

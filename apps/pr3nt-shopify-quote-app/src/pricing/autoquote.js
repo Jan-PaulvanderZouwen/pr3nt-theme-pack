@@ -2,10 +2,11 @@
 // schatting), kiest de pakketmaat en zet de offerteregels klaar. De offertemail is een gewone, persoonlijke mail.
 // Automatisch versturen staat uit tot het bij Offerteberekening wordt aangezet; dan blijft het een concept dat je bij
 // de order controleert en met Opslaan verstuurt.
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
-import { parseMesh, meshStats, estimateFromStats, meshExtensions } from './meshinfo.js';
+import { parseMesh, meshStats, estimateFromStats, meshExtensions, read3mfParts, toBinaryStl } from './meshinfo.js';
 import { sliceModel, modelInfo, slicerPath, slicerExtensions } from './slicer.js';
 import { packageOptions, shippingLineFor, validPackageId, isShippingLine } from '../shipping/packages.js';
 import { fileVersions } from '../orders/orderfiles.js';
@@ -89,15 +90,43 @@ async function analyseFile(file, options) {
     return { ...result, error: 'Het bestand staat niet (meer) op de server.' };
   }
   let stats = null;
+  let tris = null;
+  let parts = 1;
   if (meshExtensions.includes(ext)) {
-    try { stats = meshStats(parseMesh(await readFile(filePath), ext)); } catch (error) { result.warning = error.message; }
+    try {
+      const buffer = await readFile(filePath);
+      if (ext === '.3mf') {
+        // Elk onderdeel apart (ook verdeeld over meerdere platen); de maat is die van het grootste onderdeel.
+        const list = read3mfParts(buffer);
+        parts = list.length;
+        tris = parseMesh(buffer, ext);
+        stats = meshStats(tris);
+        const sizes = list.map((part) => meshStats(part).size);
+        stats.size = sizes.reduce((big, size) => (size[0] * size[1] * size[2] > big[0] * big[1] * big[2] ? size : big), sizes[0]);
+      } else {
+        stats = meshStats(parseMesh(buffer, ext));
+      }
+    } catch (error) { result.warning = error.message; }
   }
   if (stats) result.size = stats.size;
+  if (parts > 1) result.parts = parts;
   let sliced = null;
   try {
     sliced = await sliceModel(filePath, options);
   } catch (error) {
     result.warning = `Slicer: ${String(error.message || error).slice(0, 200)}`;
+  }
+  // PrusaSlicer opent geen 3MF-projecten uit Bambu Studio (meshes in 3D/Objects). Dan de onderdelen als STL slicen.
+  if (!sliced && tris && ext === '.3mf') {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'pr3nt-3mf-'));
+    try {
+      const stl = path.join(dir, 'model.stl');
+      await writeFile(stl, toBinaryStl(tris));
+      sliced = await sliceModel(stl, options);
+      if (sliced) delete result.warning;
+    } catch { /* dan de schatting */ } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
   }
   if (sliced) {
     if (!result.size) result.size = (await modelInfo(filePath).catch(() => null))?.size;

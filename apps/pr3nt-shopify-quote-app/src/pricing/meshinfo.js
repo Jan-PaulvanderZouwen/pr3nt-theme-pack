@@ -84,26 +84,113 @@ function unzipEntries(buffer) {
   }));
 }
 
-function parse3mf(buffer) {
-  const models = unzipEntries(buffer).filter((entry) => /\.model$/i.test(entry.name));
-  const out = [];
-  for (const entry of models) {
-    const xml = entry.read().toString('utf8');
-    // Per <mesh> eigen hoekpunten; samenstellingen (components) en transformaties laten we buiten beschouwing.
-    for (const mesh of xml.match(/<(?:\w+:)?mesh[\s>][\s\S]*?<\/(?:\w+:)?mesh>/g) || []) {
-      const vertices = [];
-      for (const v of mesh.matchAll(/<(?:\w+:)?vertex\s+([^>]*?)\/?>/g)) {
-        const attr = (key) => Number((v[1].match(new RegExp(`\\b${key}="([^"]+)"`)) || [])[1] || 0);
-        vertices.push([attr('x'), attr('y'), attr('z')]);
-      }
-      for (const t of mesh.matchAll(/<(?:\w+:)?triangle\s+([^>]*?)\/?>/g)) {
-        const attr = (key) => Number((t[1].match(new RegExp(`\\b${key}="([^"]+)"`)) || [])[1]);
-        for (const id of [attr('v1'), attr('v2'), attr('v3')]) out.push(...(vertices[id] || [0, 0, 0]));
-      }
+// 3MF-eenheden naar millimeter.
+const units = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
+
+// Transformatie uit 3MF: 12 getallen, rij-vector (x' = x·m00 + y·m10 + z·m20 + m30).
+function matrix(text) {
+  const m = String(text || '').trim().split(/\s+/).map(Number);
+  return m.length === 12 && m.every(Number.isFinite) ? m : [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+}
+
+// Eerst a, dan b.
+function combine(a, b) {
+  const out = new Array(12);
+  for (let r = 0; r < 4; r += 1) {
+    for (let c = 0; c < 3; c += 1) {
+      out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c] + (r === 3 ? b[9 + c] : 0);
     }
   }
+  return out;
+}
+
+function attrOf(text, key) {
+  return (String(text).match(new RegExp(`(?:^|\\s)(?:\\w+:)?${key}="([^"]*)"`)) || [])[1];
+}
+
+// Leest elk .model-bestand: objecten met hun eigen mesh en/of verwijzingen naar andere objecten (components).
+// Bambu Studio en OrcaSlicer zetten de meshes in 3D/Objects/*.model en verwijzen ernaar met p:path.
+function read3mfModels(buffer) {
+  const files = new Map();
+  for (const entry of unzipEntries(buffer).filter((item) => /\.model$/i.test(item.name))) {
+    const xml = entry.read().toString('utf8');
+    const name = `/${entry.name.replace(/^\/+/, '')}`;
+    const scale = units[attrOf((xml.match(/<(?:\w+:)?model\s([^>]*)>/) || [])[1] || '', 'unit')] || 1;
+    const objects = new Map();
+    for (const match of xml.matchAll(/<(?:\w+:)?object\s([^>]*?)>([\s\S]*?)<\/(?:\w+:)?object>/g)) {
+      const body = match[2];
+      const mesh = (body.match(/<(?:\w+:)?mesh[\s>][\s\S]*?<\/(?:\w+:)?mesh>/) || [])[0] || '';
+      const components = [...body.matchAll(/<(?:\w+:)?component\s([^>]*?)\/?>/g)].map((c) => ({ path: attrOf(c[1], 'path'), id: attrOf(c[1], 'objectid'), transform: matrix(attrOf(c[1], 'transform')) }));
+      objects.set(attrOf(match[1], 'id'), { mesh, components });
+    }
+    const build = [...((xml.match(/<(?:\w+:)?build[\s>][\s\S]*?<\/(?:\w+:)?build>/) || [])[0] || '').matchAll(/<(?:\w+:)?item\s([^>]*?)\/?>/g)]
+      .map((item) => ({ id: attrOf(item[1], 'objectid'), transform: matrix(attrOf(item[1], 'transform')), printable: attrOf(item[1], 'printable') !== '0' }));
+    files.set(name, { xml, scale, objects, build });
+  }
+  return files;
+}
+
+function meshTriangles(mesh, m, scale, out) {
+  const vertices = [];
+  for (const v of mesh.matchAll(/<(?:\w+:)?vertex\s+([^>]*?)\/?>/g)) {
+    const x = Number(attrOf(v[1], 'x') || 0) * scale;
+    const y = Number(attrOf(v[1], 'y') || 0) * scale;
+    const z = Number(attrOf(v[1], 'z') || 0) * scale;
+    vertices.push([x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10], x * m[2] + y * m[5] + z * m[8] + m[11]]);
+  }
+  for (const t of mesh.matchAll(/<(?:\w+:)?triangle\s+([^>]*?)\/?>/g)) {
+    for (const key of ['v1', 'v2', 'v3']) out.push(...(vertices[Number(attrOf(t[1], key))] || [0, 0, 0]));
+  }
+}
+
+// Eén geprint onderdeel per <item> in <build>, met schaal, draaiing en kopieën zoals de klant ze in de slicer zette.
+// Zo telt een model dat in Bambu Studio is opgeschaald, gekopieerd of over meerdere platen verdeeld volledig mee.
+export function read3mfParts(buffer) {
+  const files = read3mfModels(buffer);
+  const rootName = files.has('/3D/3dmodel.model') ? '/3D/3dmodel.model' : [...files.keys()].find((name) => files.get(name).build.length) || [...files.keys()][0];
+  const root = files.get(rootName);
+  const parts = [];
+  const resolve = (fileName, id, m, out, depth) => {
+    const file = files.get(fileName);
+    const object = file?.objects.get(String(id));
+    if (!object || depth > 8) return;
+    if (object.mesh) meshTriangles(object.mesh, m, file.scale, out);
+    for (const component of object.components) {
+      const target = component.path ? `/${String(component.path).replace(/^\/+/, '')}` : fileName;
+      resolve(target, component.id, combine(component.transform, m), out, depth + 1);
+    }
+  };
+  for (const item of root?.build || []) {
+    if (!item.printable) continue;
+    const out = [];
+    resolve(rootName, item.id, item.transform, out, 0);
+    if (out.length) parts.push(Float32Array.from(out));
+  }
+  if (parts.length) return parts;
+  // Geen bruikbare <build>: alle meshes los, zonder transformaties (oude manier).
+  const out = [];
+  for (const file of files.values()) for (const object of file.objects.values()) if (object.mesh) meshTriangles(object.mesh, matrix(''), file.scale, out);
   if (!out.length) throw new Error('In dit 3MF-bestand staat geen model.');
-  return Float32Array.from(out);
+  return [Float32Array.from(out)];
+}
+
+function parse3mf(buffer) {
+  const parts = read3mfParts(buffer);
+  const all = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { all.set(part, offset); offset += part.length; }
+  return all;
+}
+
+// Binaire STL, zodat de slicer een 3MF kan rekenen die hij zelf niet kan openen (zoals projecten uit Bambu Studio).
+export function toBinaryStl(tris) {
+  const count = tris.length / 9;
+  const buffer = Buffer.alloc(84 + count * 50);
+  buffer.writeUInt32LE(count, 80);
+  for (let i = 0; i < count; i += 1) {
+    for (let j = 0; j < 9; j += 1) buffer.writeFloatLE(tris[i * 9 + j], 84 + i * 50 + 12 + j * 4);
+  }
+  return buffer;
 }
 
 export function parseMesh(buffer, extension = '') {
