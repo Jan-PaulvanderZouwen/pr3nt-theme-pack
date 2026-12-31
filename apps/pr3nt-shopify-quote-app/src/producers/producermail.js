@@ -57,8 +57,8 @@ function orderSummary(quote = {}) {
   return `${what}${String(quote.rush || '').toLowerCase() === 'ja' ? ' · spoed' : ''}`;
 }
 const orderLink = (quote) => `${baseUrl()}/admin/work/orders/${encodeURIComponent(quote.id)}`;
-// Late import: producers.js -> myparcel.js -> ... hangt niet van deze module af, maar zo blijft de volgorde vrij.
-async function feeOf(quote) { const { producerFee } = await import('./producers.js'); return producerFee(quote); }
+// Het bedrag van de vergoeding staat bewust niet in de mails over orders (Jan-Paul, 31-12-2026): past hij het achteraf
+// aan, dan klopt de mail niet meer. De producent ziet het actuele bedrag in de app.
 
 // ---------- Losse meldingen ----------
 
@@ -78,11 +78,10 @@ export async function notifyFilamentOrder(charge = {}) {
 export async function notifyProducerAccepted(username, quote) {
   const account = await producerAccount(username);
   if (!account) return false;
-  const fee = quote.producerFee?.total ? quote.producerFee : await feeOf(quote);
   const html = producerMailHtml({
     title: `Order ${quote.id} is van jou`,
     intro: `Top, ${e(firstName(account.name) || 'daar')}! Je hebt deze order geaccepteerd. Niemand anders kan hem nu nog pakken.`,
-    rows: [[orderSummary(quote), euroText(fee.total), fee.ship ? `${euroText(fee.print)} printen + ${euroText(fee.ship)} verzenden` : 'printen'], ['Order', quote.id]],
+    rows: [[orderSummary(quote), quote.id]],
     button: { href: orderLink(quote), text: 'Bestanden en details' },
     after: 'Meld de order klaar zodra hij geprint is. Daarna maak je in de app zelf het verzendlabel; Pr3nt betaalt het.',
   });
@@ -92,11 +91,10 @@ export async function notifyProducerAccepted(username, quote) {
 export async function notifyProducerAssigned(username, quote) {
   const account = await producerAccount(username);
   if (!account) return false;
-  const fee = await feeOf(quote);
   const html = producerMailHtml({
     title: 'Pr3nt heeft een order voor je',
     intro: `Hoi ${e(firstName(account.name) || 'daar')}, deze order is aan jou gegeven. Hij staat bij je in Productie.`,
-    rows: [[orderSummary(quote), euroText(fee.total), fee.ship ? `${euroText(fee.print)} printen + ${euroText(fee.ship)} verzenden` : 'printen'], ['Order', quote.id]],
+    rows: [[orderSummary(quote), quote.id]],
     button: { href: orderLink(quote), text: 'Order bekijken' },
   });
   return send(addressOf(account), `Nieuwe order voor jou: ${quote.id}`, html);
@@ -185,18 +183,15 @@ export async function mailNewOrders({ quotes: preloaded } = {}) {
     if (!fresh.length) { if (!saved) await writeState(state); return { sent: 0 }; }
     const settings = await readSettings();
     const producers = settings.users.filter((user) => user.role === 'producer' && user.passwordHash && user.notifyNew !== 'off' && user.paused !== 'on' && addressOf(user));
-    const feeList = await Promise.all(fresh.map(feeOf));
     let sent = 0;
     for (const account of producers) {
       // Alleen orders die deze producent kan maken (materialen uit zijn account).
-      const mine = fresh.map((quote, index) => ({ quote, fee: feeList[index] })).filter((item) => fitsProducer(account, item.quote));
-      if (!mine.length) continue;
-      const list = mine.map((item) => item.quote);
-      const fees = mine.map((item) => item.fee);
+      const list = fresh.filter((quote) => fitsProducer(account, quote));
+      if (!list.length) continue;
       const html = producerMailHtml({
         title: list.length === 1 ? 'Er staat een nieuwe order klaar' : `Er staan ${list.length} nieuwe orders klaar`,
         intro: `Hoi ${e(firstName(account.name) || 'daar')}, wie het eerst accepteert, krijgt de order. Daarna verdwijnt hij bij de andere producenten.`,
-        rows: list.map((quote, index) => [orderSummary(quote), euroText(fees[index].total), `${quote.id}${fees[index].ship ? ' · incl. verzenden' : ''}`]),
+        rows: list.map((quote) => [orderSummary(quote), quote.id]),
         button: { href: `${baseUrl()}/admin/work`, text: list.length === 1 ? 'Bekijken en accepteren' : 'Bekijk de orders' },
       });
       try { await send(addressOf(account), list.length === 1 ? 'Nieuwe order bij Pr3nt' : `${list.length} nieuwe orders bij Pr3nt`, html); sent += 1; } catch (error) { console.warn(`[producent-mail] ${account.username}:`, error.message); }
