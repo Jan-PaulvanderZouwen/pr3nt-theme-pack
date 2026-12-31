@@ -107,6 +107,7 @@ function oldPrint(quote = {}) {
 }
 const shipPart = (quote) => (chargedShipping(quote) && !isPickup(quote) ? (money(process.env.PRODUCTION_SHIP_FEE) || 1.5) : 0);
 
+const newRateFrom = '2026-12-27';
 function feeFor(quote, claim, older) {
   if (quote?.producerFee?.total) return { ...quote.producerFee, source: 'VASTGELEGD', how: `vastgezet bij accepteren${quote.producerAcceptedAt ? ` op ${day(quote.producerAcceptedAt)}` : ''}` };
   if (claim?.fee?.total) return { ...claim.fee, source: 'VASTGELEGD', how: `vastgezet bij accepteren op ${day(claim.at)} (data/claims)` };
@@ -117,8 +118,16 @@ function feeFor(quote, claim, older) {
   const manual = base.productionAmountSource !== 'auto' ? money(base.productionAmount) : 0;
   const ship = shipPart(base);
   if (manual) return { print: round(manual), ship, total: round(manual + ship), source: 'HANDMATIG', how: 'printbedrag door jou ingevuld in de order' };
+  const note = base.recovered ? ' (order is na het dataverlies herbouwd, offerteregels kunnen afwijken)' : '';
+  // Geaccepteerd op of na 27-12-2026: het nieuwe tarief gold toen al.
+  const accepted = String(base.producerAcceptedAt || claim?.at || base.createdAt || '');
+  if (accepted >= newRateFrom) {
+    const lines = (base.quoteLines || []).filter((line) => !/verzend|shipping|porto/i.test(`${line.label || ''}`));
+    const calc = calculateProductionPrice({ ...base, quoteLines: lines });
+    return { print: round(calc.amount), ship, total: round(calc.amount + ship), source: 'NIEUW TARIEF', how: `geaccepteerd ${day(accepted)}, berekend: ${round(calc.grams)} g x ${euro(calc.gramRate)} + ${round(calc.hours)} u x ${euro(calc.hourlyRate)} + start ${euro(calc.startFee)} (bron: ${calc.source})${note}` };
+  }
   const calc = oldPrint(base);
-  return { print: calc.amount, ship, total: round(calc.amount + ship), source: 'OUD TARIEF', how: `opnieuw berekend: ${calc.how}${base.recovered ? ' (order is na het dataverlies herbouwd, offerteregels kunnen afwijken)' : ''}` };
+  return { print: calc.amount, ship, total: round(calc.amount + ship), source: 'OUD TARIEF', how: `geaccepteerd ${day(accepted)}, opnieuw berekend: ${calc.how}${note}` };
 }
 function newFee(quote) {
   if (!quote) return 0;
@@ -129,16 +138,16 @@ function newFee(quote) {
 const paidIn = new Map();
 for (const payout of payouts) for (const order of payout.orders || []) paidIn.set(order.id, payout);
 
-const ids = wanted.length ? wanted : [...new Set([...quotes.filter((q) => same(q.producer, who)).map((q) => q.id), ...[...claims.values()].filter((c) => same(c.producer, who)).map((c) => c.id)])];
+const ownIds = [...new Set([...quotes.filter((q) => same(q.producer, who)).map((q) => q.id), ...[...claims.values()].filter((c) => same(c.producer, who)).map((c) => c.id)])];
+const extraIds = ownIds.filter((id) => !wanted.includes(id));
 
 console.log(`\nProducent: ${account.name || who} (${who})`);
 console.log(`Gelezen: ${quotes.length} orders, ${claims.size} claims, ${payouts.length} uitbetalingen, ${history.size} orders in back-ups${extraDirs.length ? ` (incl. ${extraDirs.join(', ')})` : ''}`);
 if (['PRODUCTION_GRAM_RATE', 'PRODUCTION_HOUR_RATE', 'PRODUCTION_START_FEE', 'PRODUCTION_SHIP_FEE'].some((name) => process.env[name])) console.log('Let op: .env bevat PRODUCTION_* tarieven; "nieuw tarief" en de verzendvergoeding gebruiken die.');
 
-let total = 0;
-let open = 0;
-const rows = [];
-for (const id of ids) {
+const shippedStatuses = new Set(['shipped', 'delivered']);
+// Eén order uitzoeken en tonen. Geeft { id, total, source, state } terug; state: open, klaargezet, al betaald, niet verzonden, onbekend.
+function show(id, { trustList = false } = {}) {
   const quote = byId.get(id);
   const claim = claims.get(id);
   const older = (history.get(id) || []).filter((item) => item.quote.producer || item.quote.producerFee).reverse();
@@ -146,38 +155,52 @@ for (const id of ids) {
   const fee = feeFor(quote, claim, older);
   const payout = paidIn.get(id);
   const base = quote || older[0]?.quote || {};
+  const status = quote?.status === 'archived' ? quote.previousStatus : quote?.status;
   console.log(`\n${id} · ${base.name || '(naam onbekend)'} · ${[base.material, base.color].filter(Boolean).join(' ')}`);
   if (!quote) console.log('  NIET in quotes.json' + (older.length ? ', wel in een back-up' : ''));
-  console.log(`  status: ${quote?.status || '?'}${quote?.previousStatus ? ` (was ${quote.previousStatus})` : ''} · verzonden: ${day(base.shippedAt)} · track & trace: ${base.trackingCode || base.myParcelBarcode || base.barcode || '-'}`);
+  console.log(`  status: ${quote?.status || '?'}${quote?.previousStatus ? ` (was ${quote.previousStatus})` : ''} · geaccepteerd: ${day(base.producerAcceptedAt || claim?.at)} · verzonden: ${day(base.shippedAt)} · track & trace: ${base.trackingCode || base.myParcelBarcode || base.barcode || '-'}`);
   console.log(`  producent in de app: ${producer || 'GEEN'}${producer && !same(producer, who) ? '  <-- ANDERE PRODUCENT' : ''}${claim ? ` · claim ${day(claim.at)}${claim.by ? ` door ${claim.by}` : ''}` : ' · geen claim'}`);
-  if (!fee) { console.log('  vergoeding: ONBEKEND (order nergens gevonden)'); rows.push([id, '?', 'ONBEKEND', '']); continue; }
+  if (!fee) { console.log('  vergoeding: ONBEKEND (order nergens gevonden)'); return { id, total: 0, source: 'ONBEKEND', state: 'onbekend' }; }
   console.log(`  vergoeding: ${euro(fee.total)} = ${euro(fee.print)} printen + ${euro(fee.ship)} verzenden · ${fee.source}: ${fee.how}`);
   const compare = newFee(quote);
-  if (fee.source !== 'VASTGELEGD' && compare && compare !== round(fee.total)) console.log(`  ter vergelijking, nieuw tarief: ${euro(compare)}`);
+  if (fee.source === 'OUD TARIEF' && compare && compare !== round(fee.total)) console.log(`  ter vergelijking, nieuw tarief: ${euro(compare)}`);
   if (payout) console.log(`  AL OPGENOMEN in uitbetaling ${payout.reference} (${payout.status === 'paid' ? `betaald ${day(payout.paidAt)}` : 'klaargezet, nog niet betaald'})`);
-  total += money(fee.total);
-  if (!payout || payout.status !== 'paid') open += money(fee.total);
-  rows.push([id, euro(fee.total), fee.source, payout ? (payout.status === 'paid' ? 'al betaald' : 'klaargezet') : 'open']);
+  let state = payout ? (payout.status === 'paid' ? 'al betaald' : 'klaargezet') : 'open';
+  // Orders uit de lijst van de producent zelf tellen als geleverd (hij zegt ze verzonden te hebben); de rest pas als ze verzonden zijn.
+  if (state === 'open' && !trustList && !shippedStatuses.has(status)) { state = 'niet verzonden'; console.log('  NOG NIET VERZONDEN: telt nog niet mee'); }
+  if (state === 'open' && trustList && quote && !shippedStatuses.has(status)) console.log('  let op: staat in de app niet op verzonden (wel in de lijst van de producent)');
+  return { id, total: round(fee.total), source: fee.source, state };
 }
+
+const listed = wanted.length ? (console.log('\n========== Orders uit de lijst van de producent =========='), wanted.map((id) => show(id, { trustList: true }))) : [];
+if (extraIds.length) console.log(wanted.length ? '\n========== Overige orders van deze producent ==========' : '\n========== Orders van deze producent ==========');
+const others = extraIds.map((id) => show(id)).sort((a, b) => a.id.localeCompare(b.id));
+
+const sum = (list, states) => round(list.filter((row) => states.includes(row.state)).reduce((total, row) => total + row.total, 0));
+const line = (row) => console.log(`  ${row.id.padEnd(34)} ${euro(row.total).padStart(9)}  ${row.source.padEnd(12)} ${row.state}`);
 
 const mine = charges.filter((charge) => same(charge.producer, who));
 const deducted = new Set(payouts.flatMap((payout) => (payout.charges || []).map((charge) => charge.id)));
 const openCharges = mine.filter((charge) => charge.status === 'verstuurd' && !deducted.has(charge.id));
-const chargeTotal = round(openCharges.reduce((sum, charge) => sum + Math.max(0, money(charge.amount) - money(charge.paidOnline)), 0));
+const chargeTotal = round(openCharges.reduce((total, charge) => total + Math.max(0, money(charge.amount) - money(charge.paidOnline)), 0));
 
 console.log('\n---------- Samenvatting ----------');
-rows.forEach((row) => console.log(`${row[0].padEnd(34)} ${row[1].padStart(9)}  ${row[2].padEnd(11)} ${row[3]}`));
-console.log(`Totaal vergoeding deze orders: ${euro(total)}`);
-console.log(`Nog niet betaald:              ${euro(open)}`);
+const listOpen = sum(listed, ['open', 'klaargezet']);
+if (listed.length) {
+  console.log('A. Lijst van de producent:');
+  listed.forEach(line);
+  console.log(`   Nog te betalen uit de lijst: ${euro(listOpen)}`);
+  if (expected) { const diff = round(listOpen - money(expected)); console.log(`   Producent verwacht:          ${euro(expected)} (verschil ${diff >= 0 ? '+' : '-'}${euro(Math.abs(diff))})`); }
+}
+const done = others.filter((row) => row.state !== 'niet verzonden');
+const later = others.filter((row) => row.state === 'niet verzonden');
+const otherOpen = sum(done, ['open', 'klaargezet']);
+if (done.length) { console.log(`${listed.length ? 'B. Overige verzonden orders' : 'Verzonden orders'}:`); done.forEach(line); console.log(`   Nog te betalen: ${euro(otherOpen)}`); }
 if (mine.length) {
-  console.log(`Filament bij Pr3nt besteld:    ${mine.map((charge) => `${charge.label} ${euro(charge.amount)} (${charge.status}${deducted.has(charge.id) ? ', al verrekend' : ''})`).join('; ')}`);
-  console.log(`Nog te verrekenen filament:    -${euro(chargeTotal)}`);
+  console.log(`Filament bij Pr3nt besteld: ${mine.map((charge) => `${charge.label} ${euro(charge.amount)} (${charge.status}${deducted.has(charge.id) ? ', al verrekend' : ''})`).join('; ')}`);
+  console.log(`Nog te verrekenen filament: -${euro(chargeTotal)}`);
 }
-console.log(`Uit te betalen:                ${euro(open - chargeTotal)}`);
-if (expected) { const diff = round(open - chargeTotal - money(expected)); console.log(`Producent verwacht:            ${euro(expected)} (verschil ${diff >= 0 ? '+' : '-'}${euro(Math.abs(diff))})`); }
+console.log(`\nTOTAAL UIT TE BETALEN: ${euro(listOpen + otherOpen - chargeTotal)}`);
+if (later.length) { console.log('\nNog in productie (telt pas mee na verzenden):'); later.forEach(line); }
 const paidBefore = payouts.filter((payout) => same(payout.producer, who));
-if (paidBefore.length) console.log(`Eerdere uitbetalingen: ${paidBefore.map((payout) => `${payout.reference} ${euro(payout.total)} ${payout.status}`).join('; ')}`);
-if (wanted.length) {
-  const extra = quotes.filter((q) => same(q.producer, who) && !wanted.includes(q.id));
-  if (extra.length) console.log(`\nOrders die in de app op deze producent staan maar niet in de lijst: ${extra.map((q) => `${q.id} (${q.status})`).join(', ')}`);
-}
+if (paidBefore.length) console.log(`\nEerdere uitbetalingen: ${paidBefore.map((payout) => `${payout.reference} ${euro(payout.total)} ${payout.status}`).join('; ')}`);
